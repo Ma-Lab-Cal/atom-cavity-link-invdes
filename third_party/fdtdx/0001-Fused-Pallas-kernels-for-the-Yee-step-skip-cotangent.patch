@@ -1,0 +1,1332 @@
+From 8da692928c46a80cf8288274a43aef5819881b4b Mon Sep 17 00:00:00 2001
+From: ThisSentenceIsALie <nathaniel_morrison@berkeley.edu>
+Date: Fri, 30 Oct 2026 15:39:41 -0700
+Subject: [PATCH 1/3] Fused Pallas kernels for the Yee step; skip cotangents of
+ undifferentiated materials
+
+fdtd/fused.py: each half step (forward, time-reversed and the adjoint of the
+forward step) runs as one Pallas-Triton kernel over the flattened volume:
+staggered differences with the metric scales, every CPML slab's recursion,
+the material update, point-dipole injections and PEC zeroing, in place.
+Forward and reverse fields are bit-identical to the reference; the adjoint
+kernels are the exact transposes (custom_vjp), equal to float32 round-off.
+Opt in with SimulationConfig(fused_kernels=True) or FDTDX_FUSED=1; anything
+outside the supported scope falls back to the reference with a warning.
+
+fdtd/fdtd.py: the reversible custom_vjp now takes symbolic zeros, so the
+per-step VJP closes over material arrays that are not differentiated (e.g.
+inv_permeabilities in a permittivity optimisation) instead of reducing their
+full-volume cotangent every reverse step. Gradients are unchanged.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/fdtdx/config.py        |    6 +
+ src/fdtdx/fdtd/backward.py |   29 +-
+ src/fdtdx/fdtd/fdtd.py     |   83 ++-
+ src/fdtdx/fdtd/forward.py  |   33 +-
+ src/fdtdx/fdtd/fused.py    | 1030 ++++++++++++++++++++++++++++++++++++
+ 5 files changed, 1138 insertions(+), 43 deletions(-)
+ create mode 100644 src/fdtdx/fdtd/fused.py
+
+diff --git a/src/fdtdx/config.py b/src/fdtdx/config.py
+index 06c40e0..f5413d0 100644
+--- a/src/fdtdx/config.py
++++ b/src/fdtdx/config.py
+@@ -169,6 +169,12 @@ class SimulationConfig(TreeClass):
+     #: cell-for-cell); otherwise :func:`fdtdx.place_objects` raises a ``ValueError``.
+     symmetry: tuple[int, int, int] = frozen_field(default=(0, 0, 0))
+ 
++    #: Run each Yee half step (forward, time-reversed and adjoint) as one fused GPU kernel, see
++    #: :mod:`fdtdx.fdtd.fused`. Simulations outside the fused scope fall back to the reference
++    #: update with a warning. ``None`` (the default) reads the environment variable
++    #: ``FDTDX_FUSED`` (``"1"`` enables) at trace time.
++    fused_kernels: bool | None = frozen_field(default=None)
++
+     #: Optional configuration for gradient computation.
+     gradient_config: GradientConfig | None = field(default=None)
+ 
+diff --git a/src/fdtdx/fdtd/backward.py b/src/fdtdx/fdtd/backward.py
+index 73bad92..8e040ae 100644
+--- a/src/fdtdx/fdtd/backward.py
++++ b/src/fdtdx/fdtd/backward.py
+@@ -7,6 +7,7 @@ import jax
+ from fdtdx.config import SimulationConfig
+ from fdtdx.core.jax.default_key import default_key
+ from fdtdx.fdtd.container import ObjectContainer, SimulationState
++from fdtdx.fdtd.fused import fused_plan, fused_reverse_update
+ from fdtdx.fdtd.update import add_interfaces, update_detector_states, update_E_reverse, update_H_reverse
+ 
+ 
+@@ -104,19 +105,23 @@ def backward(
+ 
+     H = arrays.fields.H
+ 
+-    arrays = update_H_reverse(
+-        time_step=time_step,
+-        arrays=arrays,
+-        config=config,
+-        objects=objects,
+-    )
++    plan = fused_plan(config, objects, arrays)
++    if plan is not None:
++        arrays = fused_reverse_update(plan, time_step, arrays)
++    else:
++        arrays = update_H_reverse(
++            time_step=time_step,
++            arrays=arrays,
++            config=config,
++            objects=objects,
++        )
+ 
+-    arrays = update_E_reverse(
+-        time_step=time_step,
+-        arrays=arrays,
+-        config=config,
+-        objects=objects,
+-    )
++        arrays = update_E_reverse(
++            time_step=time_step,
++            arrays=arrays,
++            config=config,
++            objects=objects,
++        )
+ 
+     if reset_fields:
+         new_fields = {f: getattr(arrays.fields, f) for f in fields_to_reset}
+diff --git a/src/fdtdx/fdtd/fdtd.py b/src/fdtdx/fdtd/fdtd.py
+index 912e894..f0dc1e6 100644
+--- a/src/fdtdx/fdtd/fdtd.py
++++ b/src/fdtdx/fdtd/fdtd.py
+@@ -6,6 +6,8 @@ from functools import partial
+ import equinox.internal as eqxi
+ import jax
+ import jax.numpy as jnp
++import numpy as np
++from jax.custom_derivatives import CustomVJPPrimal, SymbolicZero
+ 
+ from fdtdx.config import SimulationConfig
+ from fdtdx.core.progress import _make_pbar, _wrap_body_with_progress
+@@ -17,6 +19,29 @@ from fdtdx.interfaces.state import RecordingState
+ from fdtdx.objects.detectors.detector import DetectorState
+ 
+ 
++def _is_perturbed(x) -> bool:
++    """Whether a ``custom_vjp`` primal (with ``symbolic_zeros=True``) carries a tangent."""
++    leaves = jax.tree.leaves(x, is_leaf=lambda v: isinstance(v, CustomVJPPrimal))
++    return any(v.perturbed for v in leaves if isinstance(v, CustomVJPPrimal))
++
++
++def _primal_value(x):
++    return jax.tree.map(lambda v: v.value, x, is_leaf=lambda v: isinstance(v, CustomVJPPrimal))
++
++
++def _instantiate_zeros(x):
++    """Materialise the symbolic-zero cotangents in ``x``."""
++
++    def inst(v):
++        if not isinstance(v, SymbolicZero):
++            return v
++        if v.aval.dtype == jax.dtypes.float0:
++            return np.zeros(v.aval.shape, dtype=jax.dtypes.float0)
++        return jnp.zeros(v.aval.shape, v.aval.dtype)
++
++    return jax.tree.map(inst, x, is_leaf=lambda v: isinstance(v, SymbolicZero))
++
++
+ def _reversible_slice_boundaries(time_steps_total: int, num_slices: int) -> list[int]:
+     """Compute the time-step boundaries partitioning a run into at most ``num_slices`` slices.
+ 
+@@ -261,6 +286,11 @@ def reversible_fdtd(
+             state[1].recording_state,
+         )
+ 
++    # Which material inputs are differentiated (set by ``fdtd_fwd``, read by ``fdtd_bwd``): the
++    # per-step VJP closes over the others, so e.g. a permittivity-only optimisation does not pay for
++    # the permeability cotangent, a full-volume reduction per reverse step.
++    material_perturbed = {"inv_permittivities": True, "inv_permeabilities": True}
++
+     def fdtd_fwd(
+         E: jax.Array,
+         H: jax.Array,
+@@ -271,6 +301,12 @@ def reversible_fdtd(
+         detector_states: dict[str, DetectorState],
+         recording_state: RecordingState | None,
+     ):
++        material_perturbed["inv_permittivities"] = _is_perturbed(inv_permittivities)
++        material_perturbed["inv_permeabilities"] = _is_perturbed(inv_permeabilities)
++        E, H, psi_E, psi_H, inv_permittivities, inv_permeabilities, detector_states, recording_state = (
++            _primal_value(x)
++            for x in (E, H, psi_E, psi_H, inv_permittivities, inv_permeabilities, detector_states, recording_state)
++        )
+         arr = ArrayContainer(
+             fields=FieldState(
+                 E=E,
+@@ -324,7 +360,7 @@ def reversible_fdtd(
+         del res_time_step
+         # The recording state is not a primal of the per-step VJP (it is only replayed), so its
+         # cotangent is dropped here instead of being carried as a full-size zero array.
+-        cot_carry = tuple(cot[:8])
++        cot_carry = tuple(_instantiate_zeros(c) for c in cot[:8])
+ 
+         final_fields = FieldState(E=res_E, H=res_H, psi_E=res_psi_E, psi_H=res_psi_H)
+ 
+@@ -352,17 +388,7 @@ def reversible_fdtd(
+                 reset_fields=False,
+                 record_time_offset=record_time_offset,
+             )
+-            _, update_vjp = jax.vjp(
+-                partial(
+-                    forward_step_primals,
+-                    config=config,
+-                    objects=objects,
+-                    key=key,
+-                    record_detectors=True,
+-                    simulate_boundaries=True,
+-                    electric_conductivity=arrays.electric_conductivity,
+-                    magnetic_conductivity=arrays.magnetic_conductivity,
+-                ),
++            primals = (
+                 state[0],
+                 state[1].fields.E,
+                 state[1].fields.H,
+@@ -372,8 +398,31 @@ def reversible_fdtd(
+                 state[1].inv_permeabilities,
+                 state[1].detector_states,
+             )
+-            running_cot = update_vjp(running_cot)
+-            return state, running_cot
++            # slots 5/6 (the materials) are closed over when they are not differentiated
++            fixed = {5: not material_perturbed["inv_permittivities"], 6: not material_perturbed["inv_permeabilities"]}
++            free = [k for k in range(len(primals)) if not fixed.get(k, False)]
++
++            def step(*free_primals):
++                full = list(primals)
++                for k, v in zip(free, free_primals):
++                    full[k] = v
++                return forward_step_primals(
++                    *full,
++                    config=config,
++                    objects=objects,
++                    key=key,
++                    record_detectors=True,
++                    simulate_boundaries=True,
++                    electric_conductivity=arrays.electric_conductivity,
++                    magnetic_conductivity=arrays.magnetic_conductivity,
++                )
++
++            _, update_vjp = jax.vjp(step, *(primals[k] for k in free))
++            free_cot = update_vjp(running_cot)
++            new_cot = list(running_cot)
++            for k, g in zip(free, free_cot):
++                new_cot[k] = g
++            return state, tuple(new_cot)
+ 
+         def reverse_segment(
+             segment_start: jax.Array,
+@@ -468,13 +517,13 @@ def reversible_fdtd(
+             None,  # cot[2],   H
+             None,  # cot[3],   psi_E
+             None,  # cot[4],   psi_H
+-            cot_carry[5],  #    inv_permittivities
+-            cot_carry[6],  #    inv_permeabilities
++            cot_carry[5] if material_perturbed["inv_permittivities"] else None,  # inv_permittivities
++            cot_carry[6] if material_perturbed["inv_permeabilities"] else None,  # inv_permeabilities
+             None,  # cot[7],   detector_states
+             None,  # cot[8],   recording_state
+         )
+ 
+-    reversible_fdtd_primal.defvjp(fdtd_fwd, fdtd_bwd)
++    reversible_fdtd_primal.defvjp(fdtd_fwd, fdtd_bwd, symbolic_zeros=True)
+ 
+     (
+         time_step,
+diff --git a/src/fdtdx/fdtd/forward.py b/src/fdtdx/fdtd/forward.py
+index f551c73..cf38121 100644
+--- a/src/fdtdx/fdtd/forward.py
++++ b/src/fdtdx/fdtd/forward.py
+@@ -2,6 +2,7 @@ import jax
+ 
+ from fdtdx.config import SimulationConfig
+ from fdtdx.fdtd.container import ArrayContainer, FieldState, ObjectContainer, PmlAuxField, SimulationState
++from fdtdx.fdtd.fused import fused_forward_update, fused_plan
+ from fdtdx.fdtd.update import collect_interfaces, update_detector_states, update_E, update_H
+ from fdtdx.interfaces.state import RecordingState
+ from fdtdx.objects.detectors.detector import DetectorState
+@@ -211,20 +212,24 @@ def forward(
+     """
+     time_step, arrays = state
+     H_prev = arrays.fields.H
+-    arrays = update_E(
+-        time_step=time_step,
+-        arrays=arrays,
+-        objects=objects,
+-        config=config,
+-        simulate_boundaries=simulate_boundaries,
+-    )
+-    arrays = update_H(
+-        time_step=time_step,
+-        arrays=arrays,
+-        objects=objects,
+-        config=config,
+-        simulate_boundaries=simulate_boundaries,
+-    )
++    plan = fused_plan(config, objects, arrays)
++    if plan is not None:
++        arrays = fused_forward_update(plan, time_step, arrays, simulate_boundaries)
++    else:
++        arrays = update_E(
++            time_step=time_step,
++            arrays=arrays,
++            objects=objects,
++            config=config,
++            simulate_boundaries=simulate_boundaries,
++        )
++        arrays = update_H(
++            time_step=time_step,
++            arrays=arrays,
++            objects=objects,
++            config=config,
++            simulate_boundaries=simulate_boundaries,
++        )
+ 
+     if record_boundaries:
+         arrays = jax.lax.stop_gradient(
+diff --git a/src/fdtdx/fdtd/fused.py b/src/fdtdx/fdtd/fused.py
+new file mode 100644
+index 0000000..79d4048
+--- /dev/null
++++ b/src/fdtdx/fdtd/fused.py
+@@ -0,0 +1,1030 @@
++"""Fused Yee updates: one Pallas (Triton) GPU kernel per field update, for the forward step, the
++time-reversed step and the adjoint (VJP) of the forward step.
++
++The reference updates in :mod:`fdtdx.fdtd.update` build each half step from separate XLA ops: the
++halo padding, the full-volume curl, one patch per CPML slab, the material update, the point sources
++and the PEC wall. XLA fuses the volume terms, but every CPML patch and the one-cell source injection
++stay separate passes (the injection even costs a full copy of the field). Here a half step is a
++single kernel over the flattened volume: each lane computes the six staggered differences of its
++cell, applies the CPML recursion of every slab that contains it, the material update, the point
++injections and the PEC zeroing, and writes the field (and the CPML auxiliary fields) in place.
++
++The arithmetic of every lane is the reference arithmetic, in the same order, and the metric-scale
++profiles are evaluated in the caller's trace exactly as the reference evaluates them, so the
++forward and time-reversed fields agree with the reference bit for bit (checked on sm_89; neither
++compiler contracts these expressions into fused multiply-adds). The adjoint kernels are the exact
++transposes of the forward step, summed in a different order than JAX's autodiff of the reference,
++so gradients agree to float32 round-off.
++
++Scope. Anything outside it falls back to the reference implementation (see :func:`fused_plan`):
++
++* GPU backend, float32 or float64 fields, ``curl_order = 2``;
++* isotropic or diagonal ``inv_permittivities`` (1 or 3 components); ``inv_permeabilities`` a
++  Python scalar, a 0-d array or 1/3 components; no conductivities, no dispersion;
++* boundaries: PML (any grading, any kappa) and PEC walls on min faces; no periodic, Bloch or PMC
++  boundary and no PEC on a max face (whose image halo the kernels do not reproduce);
++* sources: electric point dipoles (:class:`~fdtdx.objects.sources.dipole.PointDipoleSource`).
++
++Enable with ``SimulationConfig(fused_kernels=True)`` or, when the flag is left at ``None``, with the
++environment variable ``FDTDX_FUSED=1``.
++"""
++
++from __future__ import annotations
++
++import dataclasses
++import os
++from typing import Any
++
++import jax
++import jax.numpy as jnp
++import numpy as np
++from jax.custom_derivatives import SymbolicZero
++from loguru import logger
++
++#: Lanes per program. The kernels are bandwidth bound. With more than 4 lanes per thread the
++#: adjoint kernels spill registers (1024 lanes on 4 warps costs them ~1.8x on sm_89); 512 on 4 warps
++#: keeps every kernel at the memory roofline.
++BLOCK = 512
++NUM_WARPS = 4
++
++# The six staggered derivatives D[a][f] (along axis a of component f, a != f) and the curl component
++# each one enters: curl_x = D[1][2] - D[2][1], curl_y = D[2][0] - D[0][2], curl_z = D[0][1] - D[1][0].
++_PAIRS = ((1, 2), (2, 1), (2, 0), (0, 2), (0, 1), (1, 0))
++_CURL_OF = {(1, 2): (0, 1.0), (2, 1): (0, -1.0), (2, 0): (1, 1.0), (0, 2): (1, -1.0), (0, 1): (2, 1.0), (1, 0): (2, -1.0)}
++
++_WARNED: set[str] = set()
++
++
++def fused_requested(config) -> bool:
++    """Whether the fused kernels are requested (``config.fused_kernels``, else ``FDTDX_FUSED=1``)."""
++    flag = getattr(config, "fused_kernels", None)
++    if flag is None:
++        return os.environ.get("FDTDX_FUSED", "0") == "1"
++    return bool(flag)
++
++
++def _decline(reason: str) -> None:
++    if reason not in _WARNED:
++        _WARNED.add(reason)
++        logger.warning(f"fdtdx fused kernels not used: {reason}; falling back to the reference update")
++
++
++# ── plan ──────────────────────────────────────────────────────────────────────────────────────────
++
++
++@dataclasses.dataclass(frozen=True)
++class _Box:
++    lo: tuple[int, int, int]
++    hi: tuple[int, int, int]
++
++    @property
++    def shape(self) -> tuple[int, int, int]:
++        return (self.hi[0] - self.lo[0], self.hi[1] - self.lo[1], self.hi[2] - self.lo[2])
++
++
++@dataclasses.dataclass(frozen=True)
++class _Pml:
++    name: str
++    axis: int
++    box: _Box
++    kappa_one: bool
++
++
++@dataclasses.dataclass(frozen=True)
++class _Pec:
++    box: _Box
++    comps: tuple[int, ...]
++
++
++@dataclasses.dataclass(frozen=True)
++class _Inj:
++    source: int  # index into objects.sources
++    comp: int  # E component the dipole adds to
++    flat: int  # flat cell index i * ny * nz + j * nz + k
++    uses_ie: bool  # value = sign * (scale * (ie[comp, cell] * orient)); else sign * value
++    orient: float
++    ie_comp: int  # component of inv_eps read when uses_ie
++
++
++class FusedPlan:
++    """Static description of a supported simulation plus the small coefficient arrays the kernels read.
++
++    Built at trace time by :func:`fused_plan`; cheap enough to rebuild on every trace.
++    """
++
++    def __init__(self, config, objects, arrays):
++        from fdtdx.core.physics.curl import _metric_scale
++
++        self.config = config
++        self.objects = objects
++        nx, ny, nz = (int(v) for v in objects.volume.grid_shape)
++        self.shape = (nx, ny, nz)
++        self.N = nx * ny * nz
++        self.strides = (ny * nz, nz, 1)
++        self.c = float(config.courant_number)
++        self.dtype = arrays.fields.E.dtype
++        ie = arrays.inv_permittivities
++        self.ie_nc = int(ie.shape[0])
++        mu = arrays.inv_permeabilities
++        if isinstance(mu, (int, float)):
++            self.mu_kind, self.mu_static, self.mu_nc = "static", float(mu), 0
++        elif mu.ndim == 0:
++            self.mu_kind, self.mu_static, self.mu_nc = "scalar", None, 0
++        else:
++            self.mu_kind, self.mu_static, self.mu_nc = "array", None, int(mu.shape[0])
++
++        self.pmls = tuple(
++            _Pml(
++                name=p.name,
++                axis=int(p.axis),
++                box=_Box(*zip(*p.grid_slice_tuple)),
++                kappa_one=bool(p.kappa_start == 1.0 and p.kappa_end == 1.0),
++            )
++            for p in objects.pml_objects
++        )
++        self.coefs: dict[str, list[tuple[jax.Array, jax.Array, jax.Array | None]]] = {"E": [], "H": []}
++        for p, spec in zip(objects.pml_objects, self.pmls):
++            for kind in ("E", "H"):
++                a = jnp.ravel(getattr(p, f"pml_a_{kind}")).astype(self.dtype)
++                b = jnp.ravel(getattr(p, f"pml_b_{kind}")).astype(self.dtype)
++                ik = None if spec.kappa_one else jnp.ravel(getattr(p, f"inv_kappa_{kind}")).astype(self.dtype)
++                if a.shape[0] != spec.box.shape[spec.axis]:
++                    raise ValueError(f"PML {p.name}: coefficient profile of length {a.shape[0]} != thickness")
++                self.coefs[kind].append((a, b, ik))
++
++        from fdtdx.objects.boundaries.pec import PerfectElectricConductor
++
++        self.pecs = tuple(
++            _Pec(box=_Box(*zip(*b.grid_slice_tuple)), comps=tuple(int(c) for c in b.tangential_components))
++            for b in objects.boundary_objects
++            if isinstance(b, PerfectElectricConductor)
++        )
++
++        # Metric scales: None (uniform grid: the reference does not scale) or "traced": a 1D profile
++        # gathered per lane. E updates difference H ("backward"), H updates difference E ("forward").
++        # The profiles themselves are recomputed inside the caller's trace (see _scale_ins): there the
++        # reference's are constant-folded with correct rounding, while evaluating them eagerly here
++        # divides on the device and can be an ulp off.
++        self.scales: dict[str, list[Any]] = {}
++        for kind, stencil in (("E", "backward"), ("H", "forward")):
++            row = []
++            for a in range(3):
++                s = _metric_scale(config, axis=a, shape=self.shape, stencil=stencil)
++                row.append(None if isinstance(s, (int, float)) else "traced")
++            self.scales[kind] = row
++
++        from fdtdx.core.null import Null
++        from fdtdx.objects.sources.dipole import _axis_aligned_diagonal_injection
++
++        injs = []
++        for si, src in enumerate(objects.sources):
++            (x0, x1), (y0, y1), (z0, z1) = src.grid_slice_tuple
++            flat = (x0 * ny + y0) * nz + z0
++            uses_ie = isinstance(src._inv_eps_oriented, Null)
++            ie_src = ie[:, x0:x1, y0:y1, z0:z1] if uses_ie else src._inv_eps_local
++            aligned = _axis_aligned_diagonal_injection(ie_src, src.azimuth_angle, src.elevation_angle)
++            comps = (int(src.polarization),) if aligned else (0, 1, 2)
++            orient = np.asarray(src._orientation, dtype=np.float64)
++            for comp in comps:
++                injs.append(
++                    _Inj(
++                        source=si,
++                        comp=comp,
++                        flat=flat,
++                        uses_ie=uses_ie,
++                        orient=float(orient[comp]),
++                        ie_comp=0 if self.ie_nc == 1 else comp,
++                    )
++                )
++        self.injs = tuple(injs)
++
++    # ── per-step dynamic inputs ──
++
++    def injection_values(self, time_step: jax.Array, inverse: bool) -> jax.Array:
++        """Per-injection scalars: the dipole's ``scale`` (lanes multiply by inv_eps) or its injection."""
++        from fdtdx.fdtd.update import _source_uses_default_always_on_switch
++
++        vals = []
++        for inj in self.injs:
++            src = self.objects.sources[inj.source]
++            always_on = _source_uses_default_always_on_switch(src)
++            ts = time_step if always_on else src.adjust_time_step_by_on_off(time_step)
++            dt = src._config.time_step_duration
++            c = src._config.courant_number
++            amplitude = src.temporal_profile.get_amplitude(
++                time=ts * dt,
++                period=src.wave_character.get_period(),
++                phase_shift=src.wave_character.phase_shift,
++            )
++            scale = c * src.amplitude * src.static_amplitude_factor * amplitude
++            if inj.uses_ie:
++                v = jnp.asarray(scale)
++            else:
++                v = (scale * src._inv_eps_oriented[inj.comp]).astype(self.dtype)
++            v = jnp.reshape(v, ()).astype(self.dtype)
++            if not always_on:
++                v = jnp.where(src.is_on_at_time_step(time_step), v, jnp.zeros((), self.dtype))
++            vals.append(v)
++        if not vals:
++            return jnp.zeros((1,), self.dtype)
++        return jnp.stack(vals)
++
++
++def fused_plan(config, objects, arrays) -> FusedPlan | None:
++    """The fused plan for this simulation, or ``None`` when it is not requested or not supported."""
++    if not fused_requested(config):
++        return None
++    from fdtdx.objects.boundaries.pec import PerfectElectricConductor
++    from fdtdx.objects.boundaries.perfectly_matched_layer import PerfectlyMatchedLayer
++    from fdtdx.objects.sources.dipole import PointDipoleSource
++
++    if jax.default_backend() != "gpu" or config.backend != "gpu":
++        _decline("not running on a GPU")
++        return None
++    if config.curl_order != 2:
++        _decline(f"curl_order {config.curl_order} (only 2 is fused)")
++        return None
++    f = arrays.fields
++    if f.dispersive_P_curr is not None or arrays.dispersive_c1 is not None:
++        _decline("dispersive materials")
++        return None
++    if arrays.electric_conductivity is not None or arrays.magnetic_conductivity is not None:
++        _decline("conductive materials")
++        return None
++    if f.E.dtype not in (jnp.float32, jnp.float64) or f.H.dtype != f.E.dtype:
++        _decline(f"field dtype {f.E.dtype}")
++        return None
++    shape = tuple(int(v) for v in objects.volume.grid_shape)
++    ie = arrays.inv_permittivities
++    if not isinstance(ie, jax.Array) or ie.ndim != 4 or ie.shape[0] not in (1, 3) or tuple(ie.shape[1:]) != shape:
++        _decline("inv_permittivities is not an isotropic or diagonal volume array")
++        return None
++    mu = arrays.inv_permeabilities
++    if not isinstance(mu, (int, float)):
++        if not isinstance(mu, jax.Array) or not (
++            mu.ndim == 0 or (mu.ndim == 4 and mu.shape[0] in (1, 3) and tuple(mu.shape[1:]) == shape)
++        ):
++            _decline("inv_permeabilities is not a scalar or a diagonal volume array")
++            return None
++    if int(np.prod(shape)) * 3 >= 2**31:
++        _decline("volume too large for 32-bit lane indices")
++        return None
++    for b in objects.boundary_objects:
++        if isinstance(b, PerfectlyMatchedLayer):
++            continue
++        if isinstance(b, PerfectElectricConductor) and b.direction == "-":
++            continue
++        _decline(f"boundary {type(b).__name__} ({getattr(b, 'direction', '?')} face)")
++        return None
++    for p in objects.pml_objects:
++        if p.name not in f.psi_E or p.name not in f.psi_H:
++            _decline(f"PML {p.name} has no auxiliary field")
++            return None
++        for psi in (*f.psi_E[p.name], *f.psi_H[p.name]):
++            if tuple(psi.shape) != tuple(p.grid_shape):
++                _decline(f"PML {p.name} auxiliary field shape {psi.shape} != {p.grid_shape}")
++                return None
++    for s in objects.sources:
++        if type(s) is not PointDipoleSource or s.source_type != "electric":
++            _decline(f"source {type(s).__name__} ({getattr(s, 'source_type', '')})")
++            return None
++        if tuple(s.grid_shape) != (1, 1, 1):
++            _decline("point dipole spanning more than one cell")
++            return None
++    with jax.ensure_compile_time_eval():
++        return FusedPlan(config, objects, arrays)
++
++
++# ── kernels ───────────────────────────────────────────────────────────────────────────────────────
++
++
++def _pl():
++    from jax.experimental import pallas as pl
++    from jax.experimental.pallas import triton as plgpu
++
++    return pl, plgpu
++
++
++class _Lanes:
++    """Lane geometry of one program: flat indices, the in-volume mask and the cell coordinates."""
++
++    def __init__(self, plan: FusedPlan):
++        pl, _ = _pl()
++        nx, ny, nz = plan.shape
++        self.p0 = pl.program_id(0) * BLOCK
++        self.idx = self.p0 + jax.lax.broadcasted_iota(jnp.int32, (BLOCK,), 0)
++        self.m = self.idx < plan.N
++        k = self.idx % nz
++        t = self.idx // nz
++        self.X = (t // ny, t % ny, k)
++        self.plan = plan
++
++    def ld(self, ref, comp, off=0, mask=None):
++        """Component ``comp`` of a (nc, N) field ref at lane offset ``off``."""
++        pl, plgpu = _pl()
++        mask = self.m if mask is None else mask
++        return plgpu.load(ref.at[comp, pl.ds(self.p0 + off, BLOCK)], mask=mask, other=0.0)
++
++    def st(self, ref, comp, val, mask=None):
++        pl, plgpu = _pl()
++        plgpu.store(ref.at[comp, pl.ds(self.p0, BLOCK)], val, mask=self.m if mask is None else mask)
++
++    def nbr_mask(self, a: int, sign: int) -> jax.Array:
++        """Lanes whose neighbour at ``sign`` along axis ``a`` lies inside the volume."""
++        if sign < 0:
++            return self.m & (self.X[a] >= 1)
++        return self.m & (self.X[a] < self.plan.shape[a] - 1)
++
++    def in_box(self, box: _Box, X=None, base=None) -> jax.Array:
++        X = self.X if X is None else X
++        out = self.m if base is None else base
++        for a in range(3):
++            if box.lo[a] > 0:
++                out = out & (X[a] >= box.lo[a])
++            if box.hi[a] < self.plan.shape[a]:
++                out = out & (X[a] < box.hi[a])
++        return out
++
++    @staticmethod
++    def box_local(box: _Box, X) -> jax.Array:
++        _, sy, sz = box.shape
++        return ((X[0] - box.lo[0]) * sy + (X[1] - box.lo[1])) * sz + (X[2] - box.lo[2])
++
++    def shifted(self, a: int, sign: int):
++        X = list(self.X)
++        X[a] = X[a] + sign
++        return tuple(X)
++
++
++def _gather(ref, index, mask):
++    _, plgpu = _pl()
++    return plgpu.load(ref.at[index], mask=mask, other=0.0)
++
++
++def _scatter(ref, index, val, mask):
++    _, plgpu = _pl()
++    plgpu.store(ref.at[index], val, mask=mask)
++
++
++def _scalar(ref, i=0):
++    _, plgpu = _pl()
++    return plgpu.load(ref.at[i])
++
++
++class _Refs:
++    """Name -> ref lookup for a kernel whose inputs and outputs are given as named lists."""
++
++    def __init__(self, names, refs):
++        self._d = dict(zip(names, refs))
++
++    def __getitem__(self, k):
++        return self._d[k]
++
++    def get(self, k):
++        return self._d.get(k)
++
++
++def _call(plan: FusedPlan, name: str, kernel, ins: dict, outs: dict, aliases: dict[str, str]):
++    """Launch ``kernel`` over the volume. ``ins``/``outs`` map names to arrays / ShapeDtypeStructs;
++    ``aliases`` maps output names to the input they update in place."""
++    pl, plgpu = _pl()
++    in_names = [k for k, v in ins.items() if v is not None]
++    out_names = list(outs)
++    in_vals = [ins[k] for k in in_names]
++    io = {in_names.index(src): out_names.index(dst) for dst, src in aliases.items()}
++
++    def body(*refs):
++        kernel(_Refs(in_names + out_names, refs))
++
++    spec = pl.BlockSpec(memory_space=pl.ANY)
++    res = pl.pallas_call(
++        body,
++        out_shape=[outs[k] for k in out_names],
++        grid=(pl.cdiv(plan.N, BLOCK),),
++        in_specs=[spec] * len(in_vals),
++        out_specs=[spec] * len(out_names),
++        input_output_aliases=io,
++        compiler_params=plgpu.CompilerParams(num_warps=NUM_WARPS, num_stages=1),
++        name=f"fdtdx_{name}",
++    )(*in_vals)
++    return dict(zip(out_names, res))
++
++
++def _material(R, L: _Lanes, plan: FusedPlan, kind: str, comp: int):
++    """inv_eps (kind E) or inv_mu (kind H) of component ``comp`` on the lanes, or a Python float."""
++    if kind == "E":
++        return L.ld(R["mat"], 0 if plan.ie_nc == 1 else comp)
++    if plan.mu_kind == "static":
++        return plan.mu_static
++    if plan.mu_kind == "scalar":
++        return _scalar(R["mat"])
++    return L.ld(R["mat"], 0 if plan.mu_nc == 1 else comp)
++
++
++def _derivatives(R, L: _Lanes, plan: FusedPlan, kind: str, G_c):
++    """The six raw staggered derivatives of the other field: backward differences of H (kind E) or
++    forward differences of E (kind H), times the metric scale."""
++    sign = -1 if kind == "E" else 1
++    D = {}
++    for a, f in _PAIRS:
++        g_n = L.ld(R["G"], f, sign * plan.strides[a], L.nbr_mask(a, sign))
++        d = (G_c[f] - g_n) if kind == "E" else (g_n - G_c[f])
++        s = plan.scales[kind][a]
++        if s is not None:
++            d = d * _gather(R[f"s{a}"], L.X[a], L.m)
++        D[(a, f)] = d
++    return D
++
++
++def _curl_with_pml(R, L: _Lanes, plan: FusedPlan, kind: str, D, update_psi: bool):
++    """curl = D[1][2] - D[2][1], ... with every CPML slab's correction applied in object order (as the
++    reference does); writes the updated auxiliary fields when ``update_psi``."""
++    curl = [D[(1, 2)] - D[(2, 1)], D[(2, 0)] - D[(0, 2)], D[(0, 1)] - D[(1, 0)]]
++    for p, spec in enumerate(plan.pmls):
++        a = spec.axis
++        i, j = (a + 1) % 3, (a + 2) % 3
++        inp = L.in_box(spec.box)
++        loc = L.box_local(spec.box, L.X)
++        pos = L.X[a] - spec.box.lo[a]
++        d1, d2 = D[(a, j)], D[(a, i)]
++        psi1 = _gather(R[f"psi{p}_1"], loc, inp)
++        psi2 = _gather(R[f"psi{p}_2"], loc, inp)
++        if update_psi:
++            ca = _gather(R[f"ca{p}"], pos, inp)
++            cb = _gather(R[f"cb{p}"], pos, inp)
++            psi1 = cb * psi1 + ca * d1
++            psi2 = cb * psi2 + ca * d2
++            _scatter(R[f"psi{p}_1_out"], loc, psi1, inp)
++            _scatter(R[f"psi{p}_2_out"], loc, psi2, inp)
++        if spec.kappa_one:
++            corr1, corr2 = psi1, psi2
++        else:
++            ik = _gather(R[f"ck{p}"], pos, inp)
++            corr1 = (ik - 1.0) * d1 + psi1
++            corr2 = (ik - 1.0) * d2 + psi2
++        curl[i] = jnp.where(inp, curl[i] - corr1, curl[i])
++        curl[j] = jnp.where(inp, curl[j] + corr2, curl[j])
++    return curl
++
++
++def _apply_injections(R, L: _Lanes, plan: FusedPlan, comp: int, e, mat, sign: float):
++    for n, inj in enumerate(plan.injs):
++        if inj.comp != comp:
++            continue
++        v = _scalar(R["inj"], n)
++        if inj.uses_ie:
++            val = sign * (v * (mat * inj.orient))
++        else:
++            val = sign * v
++        e = jnp.where(L.idx == inj.flat, e + val, e)
++    return e
++
++
++def _apply_pec(L: _Lanes, plan: FusedPlan, comp: int, e):
++    for pec in plan.pecs:
++        if comp in pec.comps:
++            e = jnp.where(L.in_box(pec.box), jnp.zeros_like(e), e)
++    return e
++
++
++def _update_kernel(plan: FusedPlan, kind: str, mode: str):
++    """Forward (``mode`` "fwd": CPML recursion on, "fwd_static": off) or reverse ("rev") half step.
++
++    kind "E": E <- E + (c curl H) inv_eps (+ point injections, then PEC zeroing); the reverse adds the
++    (inverse-signed) injections first and subtracts the curl term. kind "H": H <- H - (c curl E) inv_mu,
++    and the reverse adds it. The reverse uses the stored auxiliary fields without updating them,
++    exactly like the reference with ``simulate_boundaries=False``.
++    """
++    c = plan.c
++    update_psi = mode == "fwd"
++
++    def kernel(R):
++        L = _Lanes(plan)
++        G_c = [L.ld(R["G"], f) for f in range(3)]
++        D = _derivatives(R, L, plan, kind, G_c)
++        curl = _curl_with_pml(R, L, plan, kind, D, update_psi)
++        for comp in range(3):
++            f = L.ld(R["F"], comp)
++            mat = _material(R, L, plan, kind, comp)
++            if kind == "E":
++                if mode == "rev":
++                    f = _apply_injections(R, L, plan, comp, f, mat, sign=1.0)
++                    f = f - (c * curl[comp]) * mat
++                else:
++                    f = f + (c * curl[comp]) * mat
++                    f = _apply_injections(R, L, plan, comp, f, mat, sign=-1.0)
++                f = _apply_pec(L, plan, comp, f)
++            else:
++                upd = c * curl[comp] if (plan.mu_kind == "static" and plan.mu_static == 1.0) else (c * curl[comp]) * mat
++                f = f + upd if mode == "rev" else f - upd
++            L.st(R["F_out"], comp, f)
++
++    return kernel
++
++
++def _psi_ins(plan: FusedPlan, kind: str, psi_flat, coefs: bool):
++    ins = {}
++    for p, (psi1, psi2) in enumerate(psi_flat):
++        ins[f"psi{p}_1"] = psi1
++        ins[f"psi{p}_2"] = psi2
++        if coefs:
++            a, b, ik = plan.coefs[kind][p]
++            ins[f"ca{p}"], ins[f"cb{p}"], ins[f"ck{p}"] = a, b, ik
++        elif not plan.pmls[p].kappa_one:
++            ins[f"ck{p}"] = plan.coefs[kind][p][2]
++    return ins
++
++
++def _scale_ins(plan: FusedPlan, kind: str):
++    from fdtdx.core.physics.curl import _metric_scale
++
++    stencil = "backward" if kind == "E" else "forward"
++    return {
++        f"s{a}": jnp.ravel(_metric_scale(plan.config, axis=a, shape=plan.shape, stencil=stencil)).astype(plan.dtype)
++        for a, s in enumerate(plan.scales[kind])
++        if s is not None
++    }
++
++
++def _mat_in(plan: FusedPlan, kind: str, mat):
++    if kind == "E":
++        return mat
++    if plan.mu_kind == "static":
++        return None
++    if plan.mu_kind == "scalar":
++        return jnp.reshape(mat, (1,)).astype(plan.dtype)
++    return jnp.reshape(mat, (mat.shape[0], plan.N))
++
++
++def run_update(plan: FusedPlan, kind: str, mode: str, F, G, psi_flat, mat, inj=None):
++    """One fused half step. ``F``/``G`` are (3, N) views of the updated and the differenced field,
++    ``psi_flat`` the auxiliary fields of every PML as flat pairs. Returns (F', psi')."""
++    ins = {"F": F, "G": G, "mat": _mat_in(plan, kind, mat)}
++    if kind == "E" and plan.injs:
++        ins["inj"] = inj
++    ins.update(_scale_ins(plan, kind))
++    ins.update(_psi_ins(plan, kind, psi_flat, coefs=mode == "fwd"))
++    outs = {"F_out": jax.ShapeDtypeStruct(F.shape, F.dtype)}
++    aliases = {"F_out": "F"}
++    if mode == "fwd":
++        for p, (psi1, psi2) in enumerate(psi_flat):
++            outs[f"psi{p}_1_out"] = jax.ShapeDtypeStruct(psi1.shape, psi1.dtype)
++            outs[f"psi{p}_2_out"] = jax.ShapeDtypeStruct(psi2.shape, psi2.dtype)
++            aliases[f"psi{p}_1_out"] = f"psi{p}_1"
++            aliases[f"psi{p}_2_out"] = f"psi{p}_2"
++    res = _call(plan, f"{kind}_{mode}", _update_kernel(plan, kind, mode), ins, outs, aliases)
++    if mode == "fwd":
++        psi_new = tuple((res[f"psi{p}_1_out"], res[f"psi{p}_2_out"]) for p in range(len(psi_flat)))
++    else:
++        psi_new = psi_flat
++    return res["F_out"], psi_new
++
++
++# ── adjoint kernels ───────────────────────────────────────────────────────────────────────────────
++
++
++def _h_adjoint_kernel(plan: FusedPlan, update_psi: bool):
++    """Transpose of the H half step H' = H - (c curl E') inv_mu.
++
++    Given gH' and gpsiH' it adds curl_E^T(w) to gE' (w = -c inv_mu gH', with the CPML terms) and
++    returns gpsiH. The inv_mu cotangent is a separate kernel (:func:`_mu_cotangent_kernel`).
++    """
++    c = plan.c
++
++    def w_at(R, L, comp, off=0, mask=None, X=None):
++        g = L.ld(R["gHp"], comp, off, mask)
++        if plan.mu_kind == "static":
++            mu = plan.mu_static
++        elif plan.mu_kind == "scalar":
++            mu = _scalar(R["mat"])
++        else:
++            mu = L.ld(R["mat"], 0 if plan.mu_nc == 1 else comp, off, mask)
++        return -(c * g) * mu
++
++    def kernel(R):
++        L = _Lanes(plan)
++        # gD[a][f] at the lane (y) and at its backward neighbour (y - e_a)
++        w_c = [w_at(R, L, comp) for comp in range(3)]
++        gD = {}
++        gD_n = {}
++        for a, f in _PAIRS:
++            comp, sgn = _CURL_OF[(a, f)]
++            mask_n = L.nbr_mask(a, -1)
++            gD[(a, f)] = sgn * w_c[comp]
++            gD_n[(a, f)] = sgn * w_at(R, L, comp, -plan.strides[a], mask_n)
++        for p, spec in enumerate(plan.pmls):
++            a = spec.axis
++            i, j = (a + 1) % 3, (a + 2) % 3
++            ca, cb, ck = (R.get(f"ca{p}"), R.get(f"cb{p}"), R.get(f"ck{p}"))
++            for here in (True, False):
++                if here:
++                    X, base, off = L.X, L.m, 0
++                    wi, wj = w_c[i], w_c[j]
++                else:
++                    X, base, off = L.shifted(a, -1), L.nbr_mask(a, -1), -plan.strides[a]
++                    wi, wj = w_at(R, L, i, off, base), w_at(R, L, j, off, base)
++                inp = L.in_box(spec.box, X, base)
++                loc = L.box_local(spec.box, X)
++                pos = X[a] - spec.box.lo[a]
++                q1 = _gather(R[f"gpsi{p}_1"], loc, inp) - wi
++                q2 = _gather(R[f"gpsi{p}_2"], loc, inp) + wj
++                if update_psi:
++                    av = _gather(ca, pos, inp)
++                    t1, t2 = av * q1, av * q2
++                else:
++                    t1, t2 = jnp.zeros_like(q1), jnp.zeros_like(q2)
++                if not spec.kappa_one:
++                    km1 = _gather(ck, pos, inp) - 1.0
++                    t1 = t1 + km1 * (-wi)
++                    t2 = t2 + km1 * wj
++                tgt = gD if here else gD_n
++                tgt[(a, j)] = jnp.where(inp, tgt[(a, j)] + t1, tgt[(a, j)])
++                tgt[(a, i)] = jnp.where(inp, tgt[(a, i)] + t2, tgt[(a, i)])
++                if here:
++                    if update_psi:
++                        bv = _gather(cb, pos, inp)
++                        q1, q2 = bv * q1, bv * q2
++                    _scatter(R[f"gpsi{p}_1_out"], loc, q1, inp)
++                    _scatter(R[f"gpsi{p}_2_out"], loc, q2, inp)
++        # gE'_f(y) += sum_a gD[a][f](y - e_a) s_a(y_a - 1) - gD[a][f](y) s_a(y_a)
++        for f in range(3):
++            acc = L.ld(R["gEp"], f)
++            for a in range(3):
++                if a == f:
++                    continue
++                s = plan.scales["H"][a]
++                here, nb = gD[(a, f)], gD_n[(a, f)]
++                if s is not None:
++                    here = here * _gather(R[f"s{a}"], L.X[a], L.m)
++                    nb = nb * _gather(R[f"s{a}"], L.X[a] - 1, L.nbr_mask(a, -1))
++                acc = acc + jnp.where(L.nbr_mask(a, -1), nb, 0.0) - here
++            L.st(R["gE_out"], f, acc)
++    return kernel
++
++
++def _mu_cotangent_kernel(plan: FusedPlan, update_psi: bool):
++    """inv_mu cotangent of the H half step: -c curl_c(E') gH'_c with the step's CPML-corrected curl.
++
++    Kept out of the H transpose so that XLA drops it (and the E' residual) whenever the cotangent is
++    unused, as it is when only the permittivity is optimised: a fused term could not be eliminated.
++    Scalar inv_mu gets one partial sum per program.
++    """
++    c = plan.c
++
++    def kernel(R):
++        L = _Lanes(plan)
++        E_c = [L.ld(R["E1"], f) for f in range(3)]
++        Rg = _RefsDict({"G": R["E1"], "s0": R.get("s0"), "s1": R.get("s1"), "s2": R.get("s2")})
++        D = _derivatives(Rg, L, plan, "H", E_c)
++        if update_psi:
++            curl = _curl_recomputed(R, L, plan, D)
++        else:
++            curl = _curl_with_pml(R, L, plan, "H", D, update_psi=False)
++        gm = [-(c * curl[comp]) * L.ld(R["gHp"], comp) for comp in range(3)]
++        if plan.mu_kind == "array" and plan.mu_nc == 3:
++            for comp in range(3):
++                L.st(R["gmu_out"], comp, jnp.where(L.m, gm[comp], 0.0))
++        elif plan.mu_kind == "array":
++            L.st(R["gmu_out"], 0, jnp.where(L.m, gm[0] + gm[1] + gm[2], 0.0))
++        else:
++            pl, plgpu = _pl()
++            tot = jnp.sum(jnp.where(L.m, gm[0] + gm[1] + gm[2], 0.0))
++            plgpu.store(R["gmu_out"].at[pl.program_id(0)], tot)
++
++    return kernel
++
++
++class _RefsDict:
++    def __init__(self, d):
++        self._d = d
++
++    def __getitem__(self, k):
++        return self._d[k]
++
++    def get(self, k):
++        return self._d.get(k)
++
++
++def _curl_recomputed(R, L: _Lanes, plan: FusedPlan, D):
++    """curl E' with the CPML corrections of the step (psi_H' = b psi_H + a d), without storing psi."""
++    curl = [D[(1, 2)] - D[(2, 1)], D[(2, 0)] - D[(0, 2)], D[(0, 1)] - D[(1, 0)]]
++    for p, spec in enumerate(plan.pmls):
++        a = spec.axis
++        i, j = (a + 1) % 3, (a + 2) % 3
++        inp = L.in_box(spec.box)
++        loc = L.box_local(spec.box, L.X)
++        pos = L.X[a] - spec.box.lo[a]
++        d1, d2 = D[(a, j)], D[(a, i)]
++        ca = _gather(R[f"ca{p}"], pos, inp)
++        cb = _gather(R[f"cb{p}"], pos, inp)
++        psi1 = cb * _gather(R[f"psi{p}_1"], loc, inp) + ca * d1
++        psi2 = cb * _gather(R[f"psi{p}_2"], loc, inp) + ca * d2
++        if spec.kappa_one:
++            corr1, corr2 = psi1, psi2
++        else:
++            ik = _gather(R[f"ck{p}"], pos, inp)
++            corr1 = (ik - 1.0) * d1 + psi1
++            corr2 = (ik - 1.0) * d2 + psi2
++        curl[i] = jnp.where(inp, curl[i] - corr1, curl[i])
++        curl[j] = jnp.where(inp, curl[j] + corr2, curl[j])
++    return curl
++
++
++def _e_adjoint_kernel(plan: FusedPlan, update_psi: bool):
++    """Transpose of the E half step E' = PEC(E + (c curl H) inv_eps + injections).
++
++    Inputs gE' (total, after the H transpose), gH' (the H cotangent, accumulated in place), the
++    step's H and psi_E (for the inv_eps cotangent), inv_eps and gpsiE'. Outputs gE, gH (+= curl_H^T),
++    gpsiE and gie (+= c curl H gE_s, accumulated in place onto the incoming inv_eps cotangent).
++    """
++    c = plan.c
++
++    def gs_at(R, L, comp, off=0, mask=None, X=None):
++        """PEC-masked E cotangent of component ``comp`` (at an offset lane)."""
++        g = L.ld(R["gEt"], comp, off, mask)
++        X = L.X if X is None else X
++        base = L.m if mask is None else mask
++        for pec in plan.pecs:
++            if comp in pec.comps:
++                g = jnp.where(L.in_box(pec.box, X, base), jnp.zeros_like(g), g)
++        return g
++
++    def v_at(R, L, comp, off=0, mask=None, X=None):
++        ie = L.ld(R["mat"], 0 if plan.ie_nc == 1 else comp, off, mask)
++        return (c * ie) * gs_at(R, L, comp, off, mask, X)
++
++    def kernel(R):
++        L = _Lanes(plan)
++        gs_c = [gs_at(R, L, comp) for comp in range(3)]
++        ie_c = [L.ld(R["mat"], 0 if plan.ie_nc == 1 else comp) for comp in range(3)]
++        v_c = [(c * ie_c[comp]) * gs_c[comp] for comp in range(3)]
++        gD = {}
++        gD_n = {}
++        for a, f in _PAIRS:
++            comp, sgn = _CURL_OF[(a, f)]
++            Xn = L.shifted(a, 1)
++            mask_n = L.nbr_mask(a, 1)
++            gD[(a, f)] = sgn * v_c[comp]
++            gD_n[(a, f)] = sgn * v_at(R, L, comp, plan.strides[a], mask_n, Xn)
++        for p, spec in enumerate(plan.pmls):
++            a = spec.axis
++            i, j = (a + 1) % 3, (a + 2) % 3
++            ca, cb, ck = (R.get(f"ca{p}"), R.get(f"cb{p}"), R.get(f"ck{p}"))
++            for here in (True, False):
++                if here:
++                    X, base = L.X, L.m
++                    vi, vj = v_c[i], v_c[j]
++                else:
++                    X, base, off = L.shifted(a, 1), L.nbr_mask(a, 1), plan.strides[a]
++                    vi, vj = v_at(R, L, i, off, base, X), v_at(R, L, j, off, base, X)
++                inp = L.in_box(spec.box, X, base)
++                loc = L.box_local(spec.box, X)
++                pos = X[a] - spec.box.lo[a]
++                q1 = _gather(R[f"gpsi{p}_1"], loc, inp) - vi
++                q2 = _gather(R[f"gpsi{p}_2"], loc, inp) + vj
++                if update_psi:
++                    av = _gather(ca, pos, inp)
++                    t1, t2 = av * q1, av * q2
++                else:
++                    t1, t2 = jnp.zeros_like(q1), jnp.zeros_like(q2)
++                if not spec.kappa_one:
++                    km1 = _gather(ck, pos, inp) - 1.0
++                    t1 = t1 + km1 * (-vi)
++                    t2 = t2 + km1 * vj
++                tgt = gD if here else gD_n
++                tgt[(a, j)] = jnp.where(inp, tgt[(a, j)] + t1, tgt[(a, j)])
++                tgt[(a, i)] = jnp.where(inp, tgt[(a, i)] + t2, tgt[(a, i)])
++                if here:
++                    if update_psi:
++                        bv = _gather(cb, pos, inp)
++                        q1, q2 = bv * q1, bv * q2
++                    _scatter(R[f"gpsi{p}_1_out"], loc, q1, inp)
++                    _scatter(R[f"gpsi{p}_2_out"], loc, q2, inp)
++        # gH_f(y) += sum_a gD[a][f](y) s_a(y_a) - gD[a][f](y + e_a) s_a(y_a + 1)
++        for f in range(3):
++            acc = L.ld(R["gHp"], f)
++            for a in range(3):
++                if a == f:
++                    continue
++                s = plan.scales["E"][a]
++                here, nb = gD[(a, f)], gD_n[(a, f)]
++                if s is not None:
++                    here = here * _gather(R[f"s{a}"], L.X[a], L.m)
++                    nb = nb * _gather(R[f"s{a}"], L.X[a] + 1, L.nbr_mask(a, 1))
++                acc = acc + here - jnp.where(L.nbr_mask(a, 1), nb, 0.0)
++            L.st(R["gH_out"], f, acc)
++        # gE = gE_s (factor 1): gE_out aliases gEt, so only the PEC cells (zeroed) are written. Other
++        # programs may read those cells as neighbours before or after; gs_at masks them either way.
++        for pec in plan.pecs:
++            inb = L.in_box(pec.box)
++            for comp in pec.comps:
++                L.st(R["gE_out"], comp, jnp.zeros((BLOCK,), plan.dtype), inb)
++        # inv_eps cotangent (c curl H) gE_s with the step's CPML-corrected curl
++        H_c = [L.ld(R["H"], f) for f in range(3)]
++        Rg = _RefsDict({"G": R["H"], "s0": R.get("s0"), "s1": R.get("s1"), "s2": R.get("s2")})
++        D = _derivatives(Rg, L, plan, "E", H_c)
++        if update_psi:
++            curl = _curl_recomputed(R, L, plan, D)
++        else:
++            curl = _curl_with_pml(R, L, plan, "E", D, update_psi=False)
++        contrib = [(c * curl[comp]) * gs_c[comp] for comp in range(3)]
++        for n, inj in enumerate(plan.injs):
++            if inj.uses_ie:
++                # E += -(scale (ie orient)) at the source cell: d/d ie = -scale orient
++                v = _scalar(R["inj"], n)
++                add = -(v * inj.orient) * gs_c[inj.comp]
++                tgt = inj.comp if plan.ie_nc == 3 else 0
++                if plan.ie_nc == 3:
++                    contrib[tgt] = jnp.where(L.idx == inj.flat, contrib[tgt] + add, contrib[tgt])
++                else:
++                    contrib[0] = jnp.where(L.idx == inj.flat, contrib[0] + add, contrib[0])
++        if plan.ie_nc == 3:
++            for comp in range(3):
++                L.st(R["gie_out"], comp, L.ld(R["gie"], comp) + contrib[comp])
++        else:
++            L.st(R["gie_out"], 0, L.ld(R["gie"], 0) + (contrib[0] + contrib[1] + contrib[2]))
++
++    return kernel
++
++
++def run_adjoint(plan: FusedPlan, update_psi: bool, res, cts):
++    """VJP of the fused step. ``res`` = (E1, H, psiE, psiH, ie, mu, inj, want_mu); ``cts`` the
++    (instantiated) cotangents of (E1, H1, psiE1, psiH1, ie). Returns cotangents of the inputs."""
++    E1, H, psiE, psiH, ie, mu, inj, want_mu = res
++    gE1, gH1, gpsiE1, gpsiH1, gie1 = cts
++
++    # H half step
++    ins = {"gHp": gH1, "gEp": gE1, "mat": _mat_in(plan, "H", mu)}
++    ins.update(_scale_ins(plan, "H"))
++    for p in range(len(plan.pmls)):
++        ins[f"gpsi{p}_1"], ins[f"gpsi{p}_2"] = gpsiH1[p]
++        a, b, ik = plan.coefs["H"][p]
++        ins[f"ca{p}"], ins[f"cb{p}"], ins[f"ck{p}"] = a, b, ik
++    outs = {"gE_out": jax.ShapeDtypeStruct(gE1.shape, gE1.dtype)}
++    for p, (g1, g2) in enumerate(gpsiH1):
++        outs[f"gpsi{p}_1_out"] = jax.ShapeDtypeStruct(g1.shape, g1.dtype)
++        outs[f"gpsi{p}_2_out"] = jax.ShapeDtypeStruct(g2.shape, g2.dtype)
++    gmu = None
++    if want_mu:
++        mins = {"E1": E1, "gHp": gH1}
++        mins.update(_scale_ins(plan, "H"))
++        for p in range(len(plan.pmls)):
++            mins[f"psi{p}_1"], mins[f"psi{p}_2"] = psiH[p]
++            a, b, ik = plan.coefs["H"][p]
++            mins[f"ca{p}"], mins[f"cb{p}"], mins[f"ck{p}"] = a, b, ik
++        if plan.mu_kind == "array":
++            mout = jax.ShapeDtypeStruct((plan.mu_nc, plan.N), plan.dtype)
++        else:
++            mout = jax.ShapeDtypeStruct((-(-plan.N // BLOCK),), plan.dtype)
++        gmu = _call(plan, "mu_vjp", _mu_cotangent_kernel(plan, update_psi), mins, {"gmu_out": mout}, {})["gmu_out"]
++        gmu = jnp.sum(gmu).astype(plan.dtype) if plan.mu_kind == "scalar" else gmu
++    r = _call(plan, "H_vjp", _h_adjoint_kernel(plan, update_psi), ins, outs, {"gE_out": "gEp"})
++    gEt = r["gE_out"]
++    gpsiH = tuple((r[f"gpsi{p}_1_out"], r[f"gpsi{p}_2_out"]) for p in range(len(plan.pmls)))
++
++    # E half step
++    ins = {"gEt": gEt, "gHp": gH1, "H": H, "mat": ie, "gie": gie1}
++    if plan.injs:
++        ins["inj"] = inj
++    ins.update(_scale_ins(plan, "E"))
++    for p in range(len(plan.pmls)):
++        ins[f"gpsi{p}_1"], ins[f"gpsi{p}_2"] = gpsiE1[p]
++        ins[f"psi{p}_1"], ins[f"psi{p}_2"] = psiE[p]
++        a, b, ik = plan.coefs["E"][p]
++        ins[f"ca{p}"], ins[f"cb{p}"], ins[f"ck{p}"] = a, b, ik
++    outs = {
++        "gE_out": jax.ShapeDtypeStruct(gEt.shape, gEt.dtype),
++        "gH_out": jax.ShapeDtypeStruct(gH1.shape, gH1.dtype),
++        "gie_out": jax.ShapeDtypeStruct(gie1.shape, gie1.dtype),
++    }
++    for p, (g1, g2) in enumerate(gpsiE1):
++        outs[f"gpsi{p}_1_out"] = jax.ShapeDtypeStruct(g1.shape, g1.dtype)
++        outs[f"gpsi{p}_2_out"] = jax.ShapeDtypeStruct(g2.shape, g2.dtype)
++    aliases = {"gH_out": "gHp", "gie_out": "gie", "gE_out": "gEt"}
++    r = _call(plan, "E_vjp", _e_adjoint_kernel(plan, update_psi), ins, outs, aliases)
++    gE = r["gE_out"]
++    gpsiE = tuple((r[f"gpsi{p}_1_out"], r[f"gpsi{p}_2_out"]) for p in range(len(plan.pmls)))
++    # injection-scalar cotangents (E += sign * value at the source cell, sign = -1 forward)
++    ginj = None
++    if plan.injs:
++        g = []
++        for inj in plan.injs:
++            gs = gE[inj.comp, inj.flat]
++            if inj.uses_ie:
++                g.append(-(ie[inj.ie_comp, inj.flat] * inj.orient) * gs)
++            else:
++                g.append(-gs)
++        ginj = jnp.stack(g).astype(plan.dtype)
++    return gE, r["gH_out"], gpsiE, gpsiH, r["gie_out"], gmu, ginj
++
++
++# ── the step with its custom VJP ──────────────────────────────────────────────────────────────────
++
++
++def _flat(x, N):
++    return jnp.reshape(x, (x.shape[0], N))
++
++
++def _psi_flat(plan: FusedPlan, psi: dict) -> tuple:
++    return tuple((jnp.ravel(psi[p.name][0]), jnp.ravel(psi[p.name][1])) for p in plan.pmls)
++
++
++def _psi_dict(plan: FusedPlan, flat, like: dict) -> dict:
++    return {
++        p.name: (jnp.reshape(flat[k][0], like[p.name][0].shape), jnp.reshape(flat[k][1], like[p.name][1].shape))
++        for k, p in enumerate(plan.pmls)
++    }
++
++
++def _make_step(plan: FusedPlan, update_psi: bool):
++    mode = "fwd" if update_psi else "fwd_static"
++
++    def impl(E, H, psiE, psiH, ie, mu, inj):
++        E1, psiE1 = run_update(plan, "E", mode, E, H, psiE, ie, inj)
++        H1, psiH1 = run_update(plan, "H", mode, H, E1, psiH, mu)
++        return E1, H1, psiE1, psiH1, ie
++
++    step = jax.custom_vjp(impl)
++    flags: dict[str, bool] = {}
++
++    def unwrap(x):
++        return jax.tree.map(lambda v: v.value, x, is_leaf=lambda v: hasattr(v, "perturbed"))
++
++    def fwd(E, H, psiE, psiH, ie, mu, inj):
++        mu_perturbed = mu is not None and any(
++            v.perturbed for v in jax.tree.leaves(mu, is_leaf=lambda v: hasattr(v, "perturbed"))
++        )
++        E, H, psiE, psiH, ie, mu, inj = (unwrap(a) for a in (E, H, psiE, psiH, ie, mu, inj))
++        out = impl(E, H, psiE, psiH, ie, mu, inj)
++        flags["mu"] = bool(mu_perturbed)
++        E1 = out[0] if mu_perturbed else None
++        return out, (E1, H, psiE, psiH, ie, mu, inj)
++
++    def inst(g, like):
++        return jax.tree.map(
++            lambda gg, ll: jnp.zeros(ll.shape, ll.dtype) if isinstance(gg, SymbolicZero) or gg is None else gg,
++            g,
++            like,
++            is_leaf=lambda v: isinstance(v, SymbolicZero) or v is None,
++        )
++
++    def bwd(res, cts):
++        E1, H, psiE, psiH, ie, mu, inj = res
++        mu_perturbed = flags["mu"]
++        like = (H, H, psiE, psiH, ie)
++        cts = tuple(inst(g, l) for g, l in zip(cts, like))
++        gE, gH, gpsiE, gpsiH, gie, gmu, ginj = run_adjoint(
++            plan, update_psi, (E1, H, psiE, psiH, ie, mu, inj, mu_perturbed), cts
++        )
++        if mu is None or not mu_perturbed:
++            gmu = None
++        else:
++            gmu = jnp.reshape(gmu, jnp.shape(mu)).astype(jnp.result_type(mu))
++        if not plan.injs:
++            ginj = None
++        return gE, gH, gpsiE, gpsiH, gie, gmu, ginj
++
++    step.defvjp(fwd, bwd, symbolic_zeros=True)
++    return step
++
++
++def fused_forward_update(plan: FusedPlan, time_step, arrays, simulate_boundaries: bool):
++    """update_E followed by update_H (one forward Yee step) with the fused kernels."""
++    N = plan.N
++    f = arrays.fields
++    E = _flat(f.E, N)
++    H = _flat(f.H, N)
++    psiE = _psi_flat(plan, f.psi_E)
++    psiH = _psi_flat(plan, f.psi_H)
++    ie = _flat(arrays.inv_permittivities, N)
++    mu = None if plan.mu_kind == "static" else arrays.inv_permeabilities
++    if plan.mu_kind == "array":
++        mu = _flat(mu, N)
++    inj = plan.injection_values(time_step, inverse=False) if plan.injs else None
++    E1, H1, psiE1, psiH1, ie1 = _make_step(plan, simulate_boundaries)(E, H, psiE, psiH, ie, mu, inj)
++    arrays = arrays.aset("fields->E", jnp.reshape(E1, f.E.shape))
++    arrays = arrays.aset("fields->H", jnp.reshape(H1, f.H.shape))
++    arrays = arrays.aset("fields->psi_E", _psi_dict(plan, psiE1, f.psi_E))
++    arrays = arrays.aset("fields->psi_H", _psi_dict(plan, psiH1, f.psi_H))
++    arrays = arrays.aset("inv_permittivities", jnp.reshape(ie1, arrays.inv_permittivities.shape))
++    return arrays
++
++
++def fused_reverse_update(plan: FusedPlan, time_step, arrays):
++    """update_H_reverse followed by update_E_reverse with the fused kernels (no gradient)."""
++    N = plan.N
++    f = arrays.fields
++    E = _flat(f.E, N)
++    H = _flat(f.H, N)
++    psiE = _psi_flat(plan, f.psi_E)
++    psiH = _psi_flat(plan, f.psi_H)
++    ie = _flat(arrays.inv_permittivities, N)
++    mu = None if plan.mu_kind == "static" else arrays.inv_permeabilities
++    if plan.mu_kind == "array":
++        mu = _flat(mu, N)
++    inj = plan.injection_values(time_step, inverse=True) if plan.injs else None
++    H0, _ = run_update(plan, "H", "rev", H, E, psiH, mu)
++    E0, _ = run_update(plan, "E", "rev", E, H0, psiE, ie, inj)
++    arrays = arrays.aset("fields->H", jnp.reshape(H0, f.H.shape))
++    arrays = arrays.aset("fields->E", jnp.reshape(E0, f.E.shape))
++    return arrays
+-- 
+2.43.0
+

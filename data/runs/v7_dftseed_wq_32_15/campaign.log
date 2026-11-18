@@ -1,0 +1,47 @@
+
+===== CAMPAIGN V7_DFTSEED_WQ_32_15  R = R_pair(T_w*), T_w* = largest window with Vbar >= 0.99  2026-11-02 05:39  iters=1 phases=[2, 60, 18] nt=150000 ckpt_nt=800000 mesh dx=0.032 dz=0.015  T_att=5.0us  t_p=120.0ps  T_w_max=30.0ns  trap: T=100.0uK z0=204.0nm f=(149.96,200.93,600.84)kHz -> sigma=(103.8,77.5,26.0)nm  box +-600/350/150nm  Sy=3.0080 Sz=2.7900um  objective=v6 rule=pairs gate=3sigma_field hf_leak=False hidden_doubles=True dark_nojump=True =====
+DEVICE: 66 holes kept (cells 4-69), dropped [70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85]; holes span -6.929..+14.488 um (21.42 um, seed frame)  feeder 1.5 um  back 0.5 um  Sx=24.032 um  x_shift=-3.2320 um (every x below is in the SHIFTED frame: seed x = x - x_shift)
+[fdtdx] solver built in 9.3s  grid=(751, 47, 93) curl_order=2 nt=75758 dt=4.1286e-17s (reference nt=150000)
+[tweezer] 107x105x260 (2.92 M cells) nt=18000 dz=0.01 um
+[fab] minimum feature 80 nm: hole axes, gaps between holes and hole-to-edge rails (penalty thresholds; default 120 nm)
+[tweezer] calibrated: alpha=15.85 uK per unit |E|^2
+[dft] forward feeder mode /results/v7_portmode_32_15_wq/port_mode.pt (3af03933e326): P_m 6.0312e-05 6.0327e-05 6.0341e-05 6.0356e-05 6.0371e-05, E-only factor 0.010301511148035146
+objective params: V_target=0.99 T_att_us=5.0 t_p_ps=120.0 T_w_max_ns=30.0 eta_fib=0.99 K_C=75 lnC_lo=-5.875 lnC_hi=4.875 n_scan=192 n_bisect=60 R_floor=None rule=pairs gate=3sigma_field leak=False cavity=explicit hidden_doubles=True dark_nojump=True
+grid 751x47x93  Sx=24.03  atom_cx0=-3.520um  cz=0.279um  box 38x12x21  optimizable hole cells 82/86
+[lbfgs] 281 active components, 20 curvature pairs, trust radius 1 Adam steps (max 64; converged below 0.02)
+[P0] re-pin seed onto D2 + fallback kappa-scale calibration ...
+[ringdown/fdtdx] p0_0: nt=60606 (ref 120000) ok=True f_res=376.95526660514656 Q=50001.22406269319 beta=0.9029054027020953 (port=mode x gamma0 1.1847, gamma=1.1804, mode-overlap beta=0.7621384339512917, raw-flux beta=1.6788) gate=0.15 beta_gate=0.25 U_ripple=0.0523 17.5s
+  [P0.0] f_res=1.25739  det=-7275 GHz  Q=50001  beta=0.9029054027020953
+    re-pin s=0.98107
+[ringdown/fdtdx] p0_1: nt=60606 (ref 120000) ok=True f_res=381.35384733262975 Q=51037.187693938584 beta=0.8599214571990083 (port=mode x gamma0 1.1847, gamma=1.1895, mode-overlap beta=0.7258558767612123, raw-flux beta=2.0408) gate=0.15 beta_gate=0.25 U_ripple=0.0595 16.1s
+  [P0.1] f_res=1.27206  det=-2877 GHz  Q=51037  beta=0.8599214571990083
+    re-pin s=0.99251
+[ringdown/fdtdx] p0_2: nt=60606 (ref 120000) ok=True f_res=383.08350523530925 Q=51829.89823524002 beta=0.8694175833259206 (port=mode x gamma0 1.1847, gamma=1.1866, mode-overlap beta=0.7338715145825276, raw-flux beta=1.8495) gate=0.15 beta_gate=0.25 U_ripple=0.0617 16.0s
+  [P0.2] f_res=1.27783  det=-1147 GHz  Q=51830  beta=0.8694175833259206
+    re-pin s=0.99701
+[ringdown/fdtdx] p0_3: nt=60606 (ref 120000) ok=True f_res=383.75513873048504 Q=50905.59420543066 beta=0.8767120426293671 (port=mode x gamma0 1.1847, gamma=1.1874, mode-overlap beta=0.7400287352320141, raw-flux beta=1.8397) gate=0.15 beta_gate=0.25 U_ripple=0.0671 15.9s
+  [P0.3] f_res=1.28007  det=-475 GHz  Q=50906  beta=0.8767120426293671
+    re-pin s=0.99876
+[ringdown/fdtdx] p0_4: nt=60606 (ref 120000) ok=True f_res=384.0424446057433 Q=51225.950932735985 beta=0.8791071932001285 (port=mode x gamma0 1.1847, gamma=1.1894, mode-overlap beta=0.7420504711742454, raw-flux beta=1.7582) gate=0.15 beta_gate=0.25 U_ripple=0.0633 15.9s
+  [P0.4] f_res=1.28103  det=-188 GHz  Q=51226  beta=0.8791071932001285
+    re-pin s=0.99951
+[ringdown/fdtdx] p0_5: nt=60606 (ref 120000) ok=True f_res=384.15732096158035 Q=51167.53489093828 beta=0.8792581249069429 (port=mode x gamma0 1.1847, gamma=1.1860, mode-overlap beta=0.7421778719565653, raw-flux beta=1.7785) gate=0.15 beta_gate=0.25 U_ripple=0.0651 16.0s
+  [P0.5] f_res=1.28141  det=-73 GHz  Q=51168  beta=0.8792581249069429
+    re-pin s=0.99981
+[ringdown/fdtdx] p0_6: nt=60606 (ref 120000) ok=True f_res=384.20488624391294 Q=51057.1332709587 beta=0.8806402800164279 (port=mode x gamma0 1.1847, gamma=1.1870, mode-overlap beta=0.7433445429361255, raw-flux beta=1.7831) gate=0.15 beta_gate=0.25 U_ripple=0.0655 15.9s
+  [P0.6] f_res=1.28157  det=-26 GHz  Q=51057  beta=0.8806402800164279
+    re-pin s=0.99993
+[ringdown/fdtdx] p0_7: nt=60606 (ref 120000) ok=True f_res=384.22087743428773 Q=51056.843889501666 beta=0.8810570018461499 (port=mode x gamma0 1.1847, gamma=1.1884, mode-overlap beta=0.7436962959788552, raw-flux beta=1.7807) gate=0.15 beta_gate=0.25 U_ripple=0.0651 15.8s
+  [P0.7] f_res=1.28162  det=-10 GHz  Q=51057  beta=0.8810570018461499
+[fdtdx] solver built in 1.3s  grid=(751, 47, 93) curl_order=2 nt=75758 dt=4.1286e-17s (reference nt=150000)
+[ringdown/fdtdx] p0_calib: nt=404042 (ref 800000) ok=True f_res=384.2209298973057 Q=50725.422407658196 beta=0.965785525422521 (port=mode x gamma0 1.1847, gamma=1.1906, mode-overlap beta=0.815215265824699, raw-flux beta=0.9883) gate=0.40 beta_gate=0.25 U_ripple=0.0078 73.8s
+[P0] seed physics: kappa_tot=7.57 GHz  beta=0.966 (dft 0.96433, port flux 0.97149, E-only overlap 0.96471)  Q=50725  C_c=64.472  R=   0.00k/s  T_w*=  0.000ns  kept=0.000  V_ceil=0.9116  V_inf=0.6906  <eta>=0.883  <e2>=0.00%  <q>=3.547%  <1-s>=0.298%  <C>=38.37
+[P0] fallback scales  s_wg=1.0186e-14  s_kappa=1.0186e-14
+[dft] beta = forward guided power on the port mode (3af03933e326) / box flux, kappa = box flux / energy x 1.018568e-14 (P0 calibration)
+[plateau] window=5 tol=0.20% from it24; 0 earlier iterations on disk
+[ringdown/fdtdx] it0: nt=404042 (ref 800000) ok=True f_res=384.220929897694 Q=50725.42919018611 beta=0.9657855515438251 (port=mode x gamma0 1.1847, gamma=1.1906, mode-overlap beta=0.8152152878735756, raw-flux beta=0.9883) gate=0.40 beta_gate=0.25 U_ripple=0.0078 73.2s
+[ringdown/fdtdx] it0_pinned: nt=404042 (ref 800000) ok=True f_res=384.23051301913523 Q=50714.36594420398 beta=0.9657109175345243 (port=mode x gamma0 1.1847, gamma=1.1907, mode-overlap beta=0.8151522896383255, raw-flux beta=0.9878) gate=0.40 beta_gate=0.25 U_ripple=0.0076 73.2s
+    [re-pin] s=0.99996 at gain 1.60: ring-down det -10 -> -0 GHz (99% of the way); gain now 1.60
+[fdtdx] solver built in 1.2s  grid=(751, 47, 93) curl_order=2 nt=75758 dt=4.1286e-17s (reference nt=150000)
+[  0|lbfgs ] R=   0.00k/s  T_w*=  0.000ns  kept=0.000  V_ceil=0.9116  V_inf=0.6906  <eta>=0.883  <e2>=0.00%  <q>=3.547%  <1-s>=0.298%  <C>=38.36  Cmax=128.7  <tau>=0.00ns  beta=0.964(dft; rd 0.966, port flux 0.9715)  Q=50714(rd 50714)  g=0.861GHz  C_c=64.45  4g/k=0.454  ktot=7.6  det=-0GHz  D2det=-0GHz  antinode_x=-3.536um  tw_sig=[125.7, 82.9, 25.2]nm tw_z=201nm tw_U0=1688uK  boltz_sig=[146.2, 99.6, 28.9]nm boltz_z=196.8nm boltz_x=-3520.0nm ess=23096  L_fab=0.000  loss=27.7697  INFEAS  START |dz|=0 radius=1 pairs=0  264s  gpu_peak=47.1GiB torch_peak=2.4GiB
+===== DONE  best R=-0.00k/s @ iter -1 =====

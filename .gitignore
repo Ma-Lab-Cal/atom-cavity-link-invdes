@@ -4,3 +4,8 @@ __pycache__/
 .venv/
 .ipynb_checkpoints/
 .DS_Store
+# fetched by scripts/fetch_data.py (release asset)
+src/atomcavity/data/coinc_pairs_*.npz
+data/runs/*/v5_*.pt
+paper/fonts/
+paper/out/

@@ -1,0 +1,27 @@
+
+===== CAMPAIGN V7_PAPER_HSC_B2  R = R_pair(T_w*), T_w* = largest window with Vbar >= 0.95  2026-11-12 06:47  iters=1 phases=[2, 60, 18] nt=150000 ckpt_nt=800000 mesh dx=0.032 dz=0.015  T_att=5.0us  t_p=120.0ps  T_w_max=30.0ns  trap: T=100.0uK z0=204.0nm f=(149.96,200.93,600.84)kHz -> sigma=(103.8,77.5,26.0)nm  box +-600/350/150nm  Sy=3.0080 Sz=2.7900um  objective=v6 rule=pairs gate=3sigma_field hf_leak=False hidden_doubles=True dark_nojump=True =====
+DEVICE: 62 holes kept (cells 8-69), dropped [4, 5, 6, 7, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85]; holes span -5.618..+14.488 um (20.11 um, seed frame)  feeder 1.5 um  back 0.5 um  Sx=22.752 um  x_shift=-3.9040 um (every x below is in the SHIFTED frame: seed x = x - x_shift)
+[fdtdx] solver built in 11.3s  grid=(711, 47, 93) curl_order=2 nt=75758 dt=4.1286e-17s (reference nt=150000)
+[tweezer] 107x105x260 (2.92 M cells) nt=18000 dz=0.01 um
+[fab] minimum feature 80 nm: hole axes, gaps between holes and hole-to-edge rails (penalty thresholds; default 120 nm)
+tweezer intensity scale anchored on seed
+[tweezer] calibrated: alpha=15.85 uK per unit |E|^2
+[fab] edge bias +2.00 nm on every rasterisation
+[dft] forward feeder mode /results/v7_portmode_32_15_wq_b2/port_mode.pt (3178aa195798): P_m 6.0330e-05 6.0345e-05 6.0361e-05 6.0376e-05 6.0391e-05, E-only factor 0.010286395757243376
+objective params: V_target=0.95 T_att_us=5.0 t_p_ps=120.0 T_w_max_ns=30.0 eta_fib=0.99 K_C=75 lnC_lo=-5.875 lnC_hi=4.875 n_scan=192 n_bisect=60 R_floor=None rule=pairs gate=3sigma_field leak=False cavity=explicit hidden_doubles=True dark_nojump=True
+grid 711x47x93  Sx=22.75  atom_cx0=-4.224um  cz=0.279um  box 38x12x21  optimizable hole cells 82/86
+[lbfgs] 265 active components, 20 curvature pairs, trust radius 1 Adam steps (max 64; converged below 0.02)
+[P0] re-pin seed onto D2 + fallback kappa-scale calibration ...
+[ringdown/fdtdx] p0_0: nt=60606 (ref 120000) ok=True f_res=385.7595608923527 Q=7545.151400851118 beta=0.9901177713290913 (port=mode x gamma0 1.1847, gamma=1.1852, mode-overlap beta=0.8357540063552724, raw-flux beta=0.9902) gate=0.15 beta_gate=0.25 U_ripple=0.0055 23.4s
+  [P0.0] f_res=1.28676  det=+1529 GHz  Q=7545  beta=0.9901177713290913
+[fdtdx] solver built in 1.5s  grid=(711, 47, 93) curl_order=2 nt=75758 dt=4.1286e-17s (reference nt=150000)
+[ringdown/fdtdx] p0_calib: nt=404042 (ref 800000) ok=True f_res=385.75955958820515 Q=7546.412044522183 beta=0.9858635554296274 (port=mode x gamma0 1.1847, gamma=1.1848, mode-overlap beta=0.8321630416389191, raw-flux beta=0.9873) gate=0.40 beta_gate=0.25 U_ripple=0.0026 86.0s
+[P0] seed physics: kappa_tot=51.12 GHz  beta=0.986 (dft 0.98651, port flux 0.98736, E-only overlap 0.98592)  Q=7546  C_c=11.185  R=  70.51k/s  T_w*=  4.616ns  kept=0.675  V_ceil=0.9775  V_inf=0.8516  <eta>=0.776  <e2>=0.00%  <q>=0.884%  <1-s>=0.119%  <C>=7.10
+[P0] fallback scales  s_wg=1.0186e-14  s_kappa=1.0186e-14
+[dft] beta = forward guided power on the port mode (3178aa195798) / box flux, kappa = box flux / energy x 1.018568e-14 (--kappa_scale)
+[plateau] window=5 tol=0.20% from it24; 0 earlier iterations on disk
+[ringdown/fdtdx] it0: nt=404042 (ref 800000) ok=True f_res=385.75955958862295 Q=7546.411496202738 beta=0.9858635551536516 (port=mode x gamma0 1.1847, gamma=1.1848, mode-overlap beta=0.8321630414059691, raw-flux beta=0.9873) gate=0.40 beta_gate=0.25 U_ripple=0.0026 84.6s
+    [lbfgs] it0 is the first feasible iterate; plateau test from it24
+[  0|lbfgs ] R=  70.51k/s  T_w*=  4.616ns  kept=0.675  V_ceil=0.9775  V_inf=0.8516  <eta>=0.776  <e2>=0.00%  <q>=0.884%  <1-s>=0.119%  <C>=7.10  Cmax=38.4  <tau>=0.00ns  beta=0.987(dft; rd 0.986, port flux 0.9874)  Q=7596(rd 7546)  g=0.926GHz  C_c=11.18  4g/k=0.073  ktot=50.6  det=+1529GHz  D2det=+1529GHz  antinode_x=-4.240um  tw_sig=[120.3, 117.4, 25.4]nm tw_z=200nm tw_U0=1622uK  boltz_sig=[137.0, 130.7, 31.7]nm boltz_z=189.6nm boltz_x=-4226.8nm ess=19912  L_fab=0.010  loss=-4.2462  feas  START |dz|=0 radius=1 pairs=0  202s  gpu_peak=45.2GiB torch_peak=2.4GiB
+    *** new best R=70.51k/s (T_w*=4.616ns, kept=0.675) @ iter 0 ***
+===== DONE  best R=70.51k/s @ iter 0 =====

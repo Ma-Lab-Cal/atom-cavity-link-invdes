@@ -1,0 +1,467 @@
+From d0c9dfbbb9778897c7afd08ddb41355bb804d714 Mon Sep 17 00:00:00 2001
+From: ThisSentenceIsALie <nathaniel_morrison@berkeley.edu>
+Date: Sat, 31 Oct 2026 17:15:40 -0700
+Subject: [PATCH 3/3] Array on/off schedules and grouped detector conds
+
+OnOffSwitch.calculate_on_array resolves the on-interval once and compares
+every step's time in one array operation; calculate_on_list and
+calculate_time_step_to_on_arr_idx return the same lists as before. Detectors,
+phasors (dft_subsample thinning) and sources build their masks and index maps
+from the arrays. A 404042-step ring-down's place_objects goes from 28 s to
+2.5 s on CPU; every mask and index map is bitwise unchanged.
+
+update_detector_states gives detectors with the same concrete on-mask one
+cond and, when no detector records on every step, wraps them in one cond on
+the union mask, so a step on which nothing records pays one cond instead of
+one per detector. Detectors that record on every step, or whose masks are
+traced, keep their own cond, so the gradient solves (one always-on phasor)
+trace as before. Fields and detector states are bitwise identical on CPU.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/fdtdx/core/switch.py                | 169 +++++++++++++++++++-----
+ src/fdtdx/fdtd/update.py                |  52 ++++++++
+ src/fdtdx/objects/detectors/detector.py |  32 +++--
+ src/fdtdx/objects/detectors/phasor.py   |  15 +--
+ src/fdtdx/objects/sources/source.py     |  12 +-
+ 5 files changed, 214 insertions(+), 66 deletions(-)
+
+diff --git a/src/fdtdx/core/switch.py b/src/fdtdx/core/switch.py
+index adc3ca2..97f0fed 100644
+--- a/src/fdtdx/core/switch.py
++++ b/src/fdtdx/core/switch.py
+@@ -1,4 +1,7 @@
+ import math
++import operator
++
++import numpy as np
+ 
+ from fdtdx.core.jax.pytrees import TreeClass, autoinit, frozen_field
+ 
+@@ -56,22 +59,71 @@ class OnOffSwitch(TreeClass):
+         num_total_time_steps: int,
+         time_step_duration: float,
+     ) -> list[bool]:
++        return self.calculate_on_array(
++            num_total_time_steps=num_total_time_steps,
++            time_step_duration=time_step_duration,
++        ).tolist()
++
++    def calculate_on_array(
++        self,
++        num_total_time_steps: int,
++        time_step_duration: float,
++    ) -> np.ndarray:
++        """Whether the switch is on at each time step, as a boolean array.
++
++        Equal to ``calculate_on_list``, but the on-interval is resolved once and compared with every step's time
++        in one array operation, instead of resolving it again at every step in Python.
++
++        Args:
++            num_total_time_steps (int): Number of time steps of the simulation.
++            time_step_duration (float): Duration of a time step, s.
++
++        Returns:
++            np.ndarray: bool, (num_total_time_steps,).
++        """
++        n = int(num_total_time_steps)
+         # case 1: list with fixed time steps is provided
+         if self.fixed_on_time_steps is not None:
+-            on_list = [False for _ in range(num_total_time_steps)]
+-            for t_idx in self.fixed_on_time_steps:
+-                on_list[t_idx] = True
+-            return on_list
+-        # case 2: calculate on list from other parameters
+-        on_list = []
+-        for t in range(num_total_time_steps):
+-            cur_on = self.is_on_at_time_step(
+-                time_step=t,
+-                time_step_duration=time_step_duration,
+-            )
+-            cur_on = cur_on and t % self.interval == 0
+-            on_list.append(cur_on)
+-        return on_list
++            on = np.zeros(n, dtype=bool)
++            steps = np.asarray(self.fixed_on_time_steps)
++            if steps.ndim != 1 or steps.size == 0 or not np.issubdtype(steps.dtype, np.integer):
++                for t_idx in self.fixed_on_time_steps:  # list semantics, including the errors
++                    on[operator.index(t_idx)] = True
++                return on
++            if np.any((steps >= n) | (steps < -n)):
++                raise IndexError("list assignment index out of range")
++            on[steps] = True
++            return on
++        # case 2: calculate on array from other parameters
++        dt = time_step_duration
++        array_ok = (
++            isinstance(dt, (int, float, np.floating)) and isinstance(self.interval, (int, np.integer)) and self.interval > 0
++        )
++        if n == 0 or not array_ok:
++            return np.asarray(
++                [
++                    self.is_on_at_time_step(time_step=t, time_step_duration=dt) and t % self.interval == 0
++                    for t in range(n)
++                ],
++                dtype=bool,
++            ).reshape(n)
++        interval = resolve_on_interval(
++            is_always_off=self.is_always_off,
++            start_time=self.start_time,
++            start_after_periods=self.start_after_periods,
++            end_time=self.end_time,
++            end_after_periods=self.end_after_periods,
++            on_for_time=self.on_for_time,
++            on_for_periods=self.on_for_periods,
++            period=self.period,
++        )
++        if interval is None:
++            return np.zeros(n, dtype=bool)
++        start_time, end_time = interval
++        steps = np.arange(n, dtype=np.int64)
++        # time_step * time_step_duration with the scalar's promotion: a float32 duration keeps float32 times
++        time_passed = steps.astype(dt.dtype if isinstance(dt, np.floating) else np.float64) * dt
++        return (start_time <= time_passed) & (time_passed <= end_time) & (steps % self.interval == 0)
+ 
+     def is_on_at_time_step(
+         self,
+@@ -96,19 +148,28 @@ class OnOffSwitch(TreeClass):
+         num_total_time_steps: int,
+         time_step_duration: float,
+     ) -> list[int]:
+-        on_list = self.calculate_on_list(
+-            num_total_time_steps=num_total_time_steps,
+-            time_step_duration=time_step_duration,
+-        )
+-        counter = 0
+-        time_to_arr_idx_list = [-1 for _ in range(num_total_time_steps)]
+-        for t in range(num_total_time_steps):
+-            if on_list[t]:
+-                time_to_arr_idx_list[t] = counter
+-                counter += 1
+-        return time_to_arr_idx_list
++        return on_array_to_arr_idx(
++            self.calculate_on_array(
++                num_total_time_steps=num_total_time_steps,
++                time_step_duration=time_step_duration,
++            )
++        ).tolist()
+ 
+ 
++def on_array_to_arr_idx(on: np.ndarray) -> np.ndarray:
++    """Map each time step to its index among the on steps (-1 where off).
++
++    Args:
++        on (np.ndarray): bool, (num_total_time_steps,), e.g. from ``OnOffSwitch.calculate_on_array``.
++
++    Returns:
++        np.ndarray: int64, (num_total_time_steps,).
++    """
++    on = np.asarray(on, dtype=bool)
++    idx = np.full(on.shape[0], -1, dtype=np.int64)
++    idx[on] = np.arange(int(np.count_nonzero(on)), dtype=np.int64)
++    return idx
++
+ def is_on_at_time_step(
+     is_always_off: bool,
+     start_time: float | None,
+@@ -138,8 +199,56 @@ def is_on_at_time_step(
+     Returns:
+         bool: True if the component should be active at the given time step
+     """
+-    if is_always_off:
++    interval = resolve_on_interval(
++        is_always_off=is_always_off,
++        start_time=start_time,
++        start_after_periods=start_after_periods,
++        end_time=end_time,
++        end_after_periods=end_after_periods,
++        on_for_time=on_for_time,
++        on_for_periods=on_for_periods,
++        period=period,
++    )
++    if interval is None:
+         return False
++    start_time, end_time = interval
++    time_passed = time_step * time_step_duration
++    on = True
++    on = on and (start_time <= time_passed)
++    on = on and (time_passed <= end_time)
++    return on
++
++
++def resolve_on_interval(
++    is_always_off: bool,
++    start_time: float | None,
++    start_after_periods: float | None,
++    end_time: float | None,
++    end_after_periods: float | None,
++    on_for_time: float | None,
++    on_for_periods: float | None,
++    period: float | None,
++) -> tuple[float, float] | None:
++    """The (start, end) times, s, between which a component is active (both included); None if it is always off.
++
++    Validates the specification: at most one way to give the start and one to give the end, and a period
++    wherever a time is given in periods.
++
++    Args:
++        is_always_off (bool): Base on/off state
++        start_time (float | None): Absolute start time
++        start_after_periods (float | None): Start time in terms of periods
++        end_time (float | None): Absolute end time
++        end_after_periods (float | None): End time in terms of periods
++        on_for_time (float | None): Duration to stay on in absolute time
++        on_for_periods (float | None): Duration to stay on in terms of periods
++        period (float | None): Period length for period-based timing
++
++    Returns:
++        tuple[float, float] | None: Start and end time, or None when always off.
++    """
++    if is_always_off:
++        return None
+ 
+     # validate start/end/on time
+     need_period = any(x is not None for x in [start_after_periods, end_after_periods, on_for_periods])
+@@ -199,15 +308,9 @@ def is_on_at_time_step(
+             raise Exception("This should never happen")
+         end_time = start_time + on_for_time
+ 
+-    # check if on
+     if start_time is None or end_time is None:
+         raise Exception("This should never happen")
+-    time_passed = time_step * time_step_duration
+-    on = True
+-    on = on and (start_time <= time_passed)
+-    on = on and (time_passed <= end_time)
+-    return on
+-
++    return start_time, end_time
+ 
+ def is_on_at_time_step_from_switch(time_step: int, time_step_duration: float, switch: OnOffSwitch) -> bool:
+     return is_on_at_time_step(
+diff --git a/src/fdtdx/fdtd/update.py b/src/fdtdx/fdtd/update.py
+index 35a6f48..4e42ed1 100644
+--- a/src/fdtdx/fdtd/update.py
++++ b/src/fdtdx/fdtd/update.py
+@@ -2,6 +2,7 @@ from typing import Literal
+ 
+ import jax
+ import jax.numpy as jnp
++import numpy as np
+ 
+ from fdtdx.config import SimulationConfig
+ from fdtdx.constants import eta0
+@@ -1120,7 +1121,26 @@ def update_detector_states(
+         _check_updated_state_layout(detector, state[detector.name], new_state)
+         return new_state
+ 
++    def record_group(E: jax.Array, H: jax.Array, H_prev: jax.Array, members: tuple[Detector, ...]) -> tuple:
++        return tuple(helper_fn(E, H, H_prev, d) for d in members)
++
++    def keep_group(E: jax.Array, H: jax.Array, H_prev: jax.Array, members: tuple[Detector, ...]) -> tuple:
++        return tuple(state[d.name] for d in members)
++
++    # Every cond costs a predicate kernel and a launch at each step, recorded or not. So detectors with the same
++    # on-mask share one cond, and if no detector records on every step, an outer cond skips the steps on which
++    # none records. This needs concrete masks (the objects are closed over, not traced); detectors that record on
++    # every step, or whose masks are traced, keep their own cond.
++    single, groups, masks = [], {}, {}
+     for d in to_update:
++        on = _concrete_on_mask(d)
++        if on is None or on.all():
++            single.append(d)
++        else:
++            groups.setdefault(on.tobytes(), []).append(d)
++            masks[on.tobytes()] = on
++
++    for d in single:
+         # E already lives at the detector's integer time step; H lives at half steps, so exact
+         # detectors time-center H as (H_prev + H) / 2 on their region inside the branch.
+         state[d.name] = jax.lax.cond(
+@@ -1132,10 +1152,42 @@ def update_detector_states(
+             H_prev,
+             d,
+         )
++
++    group_list = [tuple(g) for g in groups.values()]
++    timed = tuple(d for g in group_list for d in g)
++
++    def record_groups(E: jax.Array, H: jax.Array, H_prev: jax.Array, _: tuple) -> tuple:
++        new = {}
++        for members in group_list:
++            vals = jax.lax.cond(
++                members[0]._is_on_at_time_step_arr[time_step], record_group, keep_group, E, H, H_prev, members
++            )
++            new.update(zip((d.name for d in members), vals))
++        return tuple(new[d.name] for d in timed)
++
++    if len(group_list) == 1 or (single and group_list):
++        vals = record_groups(arrays.fields.E, arrays.fields.H, H_prev, timed)
++    elif group_list:
++        any_on = jnp.asarray(np.any(np.stack(list(masks.values())), axis=0))
++        vals = jax.lax.cond(
++            any_on[time_step], record_groups, keep_group, arrays.fields.E, arrays.fields.H, H_prev, timed
++        )
++    else:
++        vals = ()
++    for d, v in zip(timed, vals):
++        state[d.name] = v
+     arrays = arrays.aset("detector_states", state)
+     return arrays
+ 
+ 
++def _concrete_on_mask(detector: Detector) -> np.ndarray | None:
++    """The detector's on-mask as a numpy bool array, or None while it is a tracer."""
++    try:
++        return np.asarray(detector._is_on_at_time_step_arr, dtype=bool)
++    except jax.errors.TracerArrayConversionError:
++        return None
++
++
+ def pml_interface_width(config: SimulationConfig) -> int:
+     """Thickness of the PML interface slab recorded for the reversible adjoint.
+ 
+diff --git a/src/fdtdx/objects/detectors/detector.py b/src/fdtdx/objects/detectors/detector.py
+index e90c1ee..cd91c07 100644
+--- a/src/fdtdx/objects/detectors/detector.py
++++ b/src/fdtdx/objects/detectors/detector.py
+@@ -10,7 +10,7 @@ from rich.progress import Progress
+ from fdtdx.colors import XKCD_LIGHT_GREEN, Color
+ from fdtdx.config import SimulationConfig
+ from fdtdx.core.jax.pytrees import autoinit, frozen_field, frozen_private_field, private_field
+-from fdtdx.core.switch import OnOffSwitch
++from fdtdx.core.switch import OnOffSwitch, on_array_to_arr_idx
+ from fdtdx.objects.detectors.plotting.line_plot import plot_line_over_time, plot_waterfall_over_time
+ from fdtdx.objects.detectors.plotting.plot2d import plot_2d_from_slices
+ from fdtdx.objects.detectors.plotting.video import generate_video_from_slices, plot_from_slices
+@@ -160,22 +160,27 @@ class Detector(SimulationObject, ABC):
+             self._plot_axis_edges_um(2),
+         )
+ 
+-    def _calculate_on_list(
++    def _calculate_on_array(
+         self,
+-    ) -> list[bool]:
+-        return self.switch.calculate_on_list(
++    ) -> np.ndarray:
++        """Whether the detector records at each time step: bool, (time_steps_total,)."""
++        return self.switch.calculate_on_array(
+             num_total_time_steps=self._config.time_steps_total,
+             time_step_duration=self._config.time_step_duration,
+         )
+ 
++    def _calculate_on_list(
++        self,
++    ) -> list[bool]:
++        return self._calculate_on_array().tolist()
++
+     def _num_latent_time_steps(self) -> int:
+         """Calculates total number of time steps that will be recorded.
+ 
+         Returns:
+             int: Number of time steps where detector will be active.
+         """
+-        on_list = self._calculate_on_list()
+-        return sum(on_list)
++        return int(np.count_nonzero(self._calculate_on_array()))
+ 
+     @abstractmethod
+     def _shape_dtype_single_time_step(
+@@ -204,19 +209,12 @@ class Detector(SimulationObject, ABC):
+             key=key,
+         )
+         # determine number of time steps on
+-        on_list = self._calculate_on_list()
+-        on_arr = jnp.asarray(on_list, dtype=jnp.bool)
++        on = self._calculate_on_array()
++        on_arr = jnp.asarray(on, dtype=jnp.bool)
+         self = self.aset("_is_on_at_time_step_arr", on_arr, create_new_ok=True)
+-        self = self.aset("_num_time_steps_on", sum(on_list), create_new_ok=True)
++        self = self.aset("_num_time_steps_on", int(np.count_nonzero(on)), create_new_ok=True)
+         # calculate mapping time step -> arr index
+-        counter = 0
+-        num_t = self._config.time_steps_total
+-        time_to_arr_idx_list = [-1 for _ in range(num_t)]
+-        for t in range(num_t):
+-            if on_list[t]:
+-                time_to_arr_idx_list[t] = counter
+-                counter += 1
+-        time_to_arr_idx_arr = jnp.asarray(time_to_arr_idx_list, dtype=jnp.int32)
++        time_to_arr_idx_arr = jnp.asarray(on_array_to_arr_idx(on), dtype=jnp.int32)
+         self = self.aset("_time_step_to_arr_idx", time_to_arr_idx_arr, create_new_ok=True)
+         # compute cell volume weights now that config and grid_slice are available
+         grid = self._config.resolved_grid
+diff --git a/src/fdtdx/objects/detectors/phasor.py b/src/fdtdx/objects/detectors/phasor.py
+index a5f3ac7..ed75a3f 100644
+--- a/src/fdtdx/objects/detectors/phasor.py
++++ b/src/fdtdx/objects/detectors/phasor.py
+@@ -3,6 +3,7 @@ from typing import Literal, Self, Sequence
+ 
+ import jax
+ import jax.numpy as jnp
++import numpy as np
+ from loguru import logger
+ 
+ from fdtdx.config import SimulationConfig
+@@ -102,17 +103,15 @@ class PhasorDetector(Detector):
+             return max(1, math.floor(1.0 / (_DFT_OVERSAMPLE * f_max * dt)))
+         return max(1, int(sub))
+ 
+-    def _calculate_on_list(self) -> list[bool]:
+-        # Thin the base on-list to every stride-th active step; num_time_steps_recorded then
++    def _calculate_on_array(self) -> np.ndarray:
++        # Thin the base on-mask to every stride-th active step; num_time_steps_recorded then
+         # reflects the kept count.
+-        on_list = super()._calculate_on_list()
++        on = super()._calculate_on_array()
+         stride = self._resolve_dft_stride()
+         if stride <= 1:
+-            return on_list
+-        active = [t for t, on in enumerate(on_list) if on]
+-        kept = [False] * len(on_list)
+-        for t in active[::stride]:
+-            kept[t] = True
++            return on
++        kept = np.zeros_like(on)
++        kept[np.flatnonzero(on)[::stride]] = True
+         return kept
+ 
+     def place_on_grid(
+diff --git a/src/fdtdx/objects/sources/source.py b/src/fdtdx/objects/sources/source.py
+index 77b9a57..3e95c04 100644
+--- a/src/fdtdx/objects/sources/source.py
++++ b/src/fdtdx/objects/sources/source.py
+@@ -11,7 +11,7 @@ from fdtdx.core.axis import get_oriented_transverse_axes
+ from fdtdx.core.jax.pytrees import autoinit, frozen_field, private_field
+ from fdtdx.core.misc import linear_interpolated_indexing, normalize_polarization_for_source
+ from fdtdx.core.null import NULL
+-from fdtdx.core.switch import OnOffSwitch
++from fdtdx.core.switch import OnOffSwitch, on_array_to_arr_idx
+ from fdtdx.core.wavelength import WaveCharacter
+ from fdtdx.objects.object import SimulationObject
+ from fdtdx.objects.sources.profile import SingleFrequencyProfile, TemporalProfile
+@@ -97,18 +97,14 @@ class Source(SimulationObject, ABC):
+ 
+     def _update_on_arrays(self) -> Self:
+         # determine number of time steps on
+-        on_list = self.switch.calculate_on_list(
++        on = self.switch.calculate_on_array(
+             time_step_duration=self._config.time_step_duration,
+             num_total_time_steps=self._config.time_steps_total,
+         )
+-        on_arr = jnp.asarray(on_list, dtype=jnp.bool)
++        on_arr = jnp.asarray(on, dtype=jnp.bool)
+         self = self.aset("_is_on_at_time_step_arr", on_arr, create_new_ok=True)
+         # calculate mapping time step -> on index
+-        time_to_arr_idx_list = self.switch.calculate_time_step_to_on_arr_idx(
+-            time_step_duration=self._config.time_step_duration,
+-            num_total_time_steps=self._config.time_steps_total,
+-        )
+-        time_to_arr_idx_arr = jnp.asarray(time_to_arr_idx_list, dtype=jnp.int32)
++        time_to_arr_idx_arr = jnp.asarray(on_array_to_arr_idx(on), dtype=jnp.int32)
+         self = self.aset("_time_step_to_on_idx", time_to_arr_idx_arr, create_new_ok=True)
+         return self
+ 
+-- 
+2.43.0
+

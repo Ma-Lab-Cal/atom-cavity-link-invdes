@@ -1,0 +1,36 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "atomcavity"
+version = "2.0.0"
+description = "Inverse design of a nanophotonic atom-cavity interface for photonic entanglement links"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { file = "LICENSE" }
+dependencies = [
+    "numpy>=1.26",
+    "scipy>=1.11",
+    "matplotlib>=3.8",
+    "torch>=2.5",
+    "jax>=0.4.36",
+    # fdtdx: the paper's fork with the patches in third_party/fdtdx (see README, "Solver"); installed separately
+]
+
+[project.optional-dependencies]
+test = ["pytest>=8"]
+gds = ["gdstk>=0.9"]
+modal = ["modal>=1.0"]
+
+[project.scripts]
+atomcavity-optimize = "atomcavity.optimize:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+atomcavity = ["data/*.json", "data/*.npz"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

@@ -1,0 +1,19 @@
+
+===== CAMPAIGN V7_PORTCAL_32_15_WQ_B-2  R = R_pair(T_w*), T_w* = largest window with Vbar >= 0.99  2026-11-05 02:26  iters=80 phases=[2, 60, 18] nt=150000 ckpt_nt=800000 mesh dx=0.032 dz=0.015  T_att=5.0us  t_p=120.0ps  T_w_max=30.0ns  trap: T=100.0uK z0=204.0nm f=(149.96,200.93,600.84)kHz -> sigma=(103.8,77.5,26.0)nm  box +-600/350/150nm  Sy=3.0080 Sz=2.7900um  objective=v6 rule=pairs gate=3sigma_field hf_leak=False hidden_doubles=True dark_nojump=True =====
+DEVICE: 66 holes kept (cells 4-69), dropped [70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85]; holes span -6.929..+14.488 um (21.42 um, seed frame)  feeder 1.5 um  back 0.5 um  Sx=24.032 um  x_shift=-3.2320 um (every x below is in the SHIFTED frame: seed x = x - x_shift)
+[fdtdx] solver built in 13.7s  grid=(751, 47, 93) curl_order=2 nt=75758 dt=4.1286e-17s (reference nt=150000)
+[tweezer] 107x105x260 (2.92 M cells) nt=18000 dz=0.01 um
+[fab] minimum feature 80 nm: hole axes, gaps between holes and hole-to-edge rails (penalty thresholds; default 120 nm)
+tweezer intensity scale anchored on seed
+[tweezer] calibrated: alpha=15.85 uK per unit |E|^2
+[fab] edge bias -2.00 nm on every rasterisation
+[portcal] uniform guide 766x47x93 (24 um), dipole at ix=696, nt=24221, 18s
+[portcal]          2: P_g/P_g(far) 0.999642 (planes 0.999420-0.999894)  P_g/P_plane 0.96011-0.96917  |  E-only c=1.066182e-02 (spread 8.2e-03)  window/full 0.93193 0.96684 0.97262
+[portcal]          4: P_g/P_g(far) 0.999614 (planes 0.999559-0.999712)  P_g/P_plane 0.99192-0.99328  |  E-only c=1.038497e-02 (spread 1.4e-03)  window/full 0.95851 0.99188 0.99449
+[portcal]          8: P_g/P_g(far) 1.000015 (planes 0.999945-1.000088)  P_g/P_plane 0.99874-0.99874  |  E-only c=1.032883e-02 (spread 4.3e-04)  window/full 0.95806 0.99438 0.99857
+[portcal]         12: P_g/P_g(far) 1.000154 (planes 1.000140-1.000162)  P_g/P_plane 0.99957-0.99961  |  E-only c=1.032078e-02 (spread 3.4e-04)  window/full 0.95742 0.99451 0.99910
+[portcal]         16: P_g/P_g(far) 0.999985 (planes 0.999964-1.000014)  P_g/P_plane 0.99969-0.99974  |  E-only c=1.031732e-02 (spread 3.5e-04)  window/full 0.96001 0.99592 0.99969
+[portcal]         20: P_g/P_g(far) 1.000015 (planes 0.999990-1.000037)  P_g/P_plane 0.99982-0.99985  |  E-only c=1.031716e-02 (spread 3.7e-04)  window/full 0.95925 0.99557 0.99963
+[portcal] port plane: P_g/P_g(far) 1.000099 (planes 1.000089-1.000103)  P_g/P_plane 0.99992-0.99992  |  E-only c=1.031683e-02 (spread 3.6e-04)  window/full 0.95838 0.99517 0.99952
+[portcal] P_g > P_plane on 0 of 350 plane-bins; E-only factor c = 1.031724e-02 (the two farthest distances differ by -1.53e-05)
+[portcal] forward feeder mode -> /results/v7_portmode_32_15_wq_b-2/port_mode.pt

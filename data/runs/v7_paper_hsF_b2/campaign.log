@@ -1,0 +1,28 @@
+
+===== CAMPAIGN V7_PAPER_HSF_B2  V = Vbar(T_r*), T_r* = narrowest window with R_pair >= 100000/s  2026-11-12 07:17  iters=1 phases=[2, 60, 18] nt=150000 ckpt_nt=800000 mesh dx=0.032 dz=0.015  T_att=5.0us  t_p=120.0ps  T_w_max=30.0ns  trap: T=100.0uK z0=204.0nm f=(149.96,200.93,600.84)kHz -> sigma=(103.8,77.5,26.0)nm  box +-600/350/150nm  Sy=3.0080 Sz=2.7900um  objective=v6 rule=pairs gate=3sigma_field hf_leak=False hidden_doubles=True dark_nojump=True =====
+DEVICE: 63 holes kept (cells 7-69), dropped [4, 5, 6, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85]; holes span -5.946..+14.488 um (20.43 um, seed frame)  feeder 1.5 um  back 0.5 um  Sx=23.072 um  x_shift=-3.7440 um (every x below is in the SHIFTED frame: seed x = x - x_shift)
+[fdtdx] solver built in 13.5s  grid=(721, 47, 93) curl_order=2 nt=75758 dt=4.1286e-17s (reference nt=150000)
+[tweezer] 105x105x260 (2.87 M cells) nt=18000 dz=0.01 um
+[fab] minimum feature 80 nm: hole axes, gaps between holes and hole-to-edge rails (penalty thresholds; default 120 nm)
+tweezer intensity scale anchored on seed
+[tweezer] calibrated: alpha=15.84 uK per unit |E|^2
+[fab] edge bias +2.00 nm on every rasterisation
+[dft] forward feeder mode /results/v7_portmode_32_15_wq_b2/port_mode.pt (3178aa195798): P_m 6.0330e-05 6.0345e-05 6.0361e-05 6.0376e-05 6.0391e-05, E-only factor 0.010286395757243376
+objective params: V_target=0.99 T_att_us=5.0 t_p_ps=120.0 T_w_max_ns=30.0 eta_fib=0.99 K_C=75 lnC_lo=-5.875 lnC_hi=4.875 n_scan=192 n_bisect=60 R_floor=100000.0 rule=pairs gate=3sigma_field leak=False cavity=explicit hidden_doubles=True dark_nojump=True
+grid 721x47x93  Sx=23.07  atom_cx0=-4.032um  cz=0.279um  box 38x12x21  optimizable hole cells 82/86
+[lbfgs] 269 active components, 20 curvature pairs, trust radius 1 Adam steps (max 64; converged below 0.02)
+[P0] re-pin seed onto D2 + fallback kappa-scale calibration ...
+[ringdown/fdtdx] p0_0: nt=60606 (ref 120000) ok=True f_res=385.5976434734823 Q=18908.39619833859 beta=0.9428643435625075 (port=mode x gamma0 1.1847, gamma=1.1818, mode-overlap beta=0.7958675981788701, raw-flux beta=1.3066) gate=0.08 beta_gate=0.25 U_ripple=0.0792 23.8s
+  [P0.0] f_res=1.28622  det=+1367 GHz  Q=18908  beta=0.9428643435625075
+[fdtdx] solver built in 1.5s  grid=(721, 47, 93) curl_order=2 nt=75758 dt=4.1286e-17s (reference nt=150000)
+[ringdown/fdtdx] p0_calib: nt=404042 (ref 800000) ok=True f_res=385.5976208534599 Q=18886.140821902896 beta=0.987930055631879 (port=mode x gamma0 1.1847, gamma=1.1839, mode-overlap beta=0.833907365267054, raw-flux beta=0.9664) gate=0.25 beta_gate=0.25 U_ripple=0.0081 89.5s
+[P0] seed physics: kappa_tot=20.42 GHz  beta=0.988 (dft 0.99074, port flux 0.99142, E-only overlap 0.99011)  Q=18886  C_c=16.617  V=0.87166021  R= 100.00k/s  T_w*=  8.349ns  kept=0.881  V_ceil=0.9668  V_inf=0.8086  <eta>=0.827  <e2>=0.00%  <q>=1.297%  <1-s>=0.149%  <C>=11.31
+[P0] fallback scales  s_wg=1.0186e-14  s_kappa=1.0186e-14
+[dft] beta = forward guided power on the port mode (3178aa195798) / box flux, kappa = box flux / energy x 1.018568e-14 (--kappa_scale)
+[plateau] window=5 tol=0.20% from it24; 0 earlier iterations on disk
+[ringdown/fdtdx] it0: nt=404042 (ref 800000) ok=True f_res=385.5976208544763 Q=18886.14038541778 beta=0.9879300477007302 (port=mode x gamma0 1.1847, gamma=1.1839, mode-overlap beta=0.8339073585724066, raw-flux beta=0.9664) gate=0.25 beta_gate=0.25 U_ripple=0.0081 88.4s
+    [lbfgs] it0 is the first feasible iterate; plateau test from it24
+[  0|lbfgs ] V=0.87166021  R= 100.00k/s  T_w*=  8.349ns  kept=0.881  V_ceil=0.9668  V_inf=0.8086  <eta>=0.827  <e2>=0.00%  <q>=1.297%  <1-s>=0.149%  <C>=11.31  Cmax=80.3  <tau>=0.00ns  beta=0.991(dft; rd 0.988, port flux 0.9914)  Q=18849(rd 18886)  g=0.717GHz  C_c=16.62  4g/k=0.141  ktot=20.4  det=+1367GHz  D2det=+1367GHz  antinode_x=-2.832um  tw_sig=[126.0, 99.2, 25.4]nm tw_z=196nm tw_U0=1639uK  boltz_sig=[144.8, 119.9, 30.6]nm boltz_z=188.6nm boltz_x=-4043.1nm ess=21591  L_fab=0.017  loss=-2.0358  feas  START |dz|=0 radius=1 pairs=0  206s  gpu_peak=45.7GiB torch_peak=2.4GiB  [R@V0.99=0.00k/s]
+    [lbfgs] the strongest antinode moved to -2.816 um: the design is scored there before the next step and the better site is kept
+    *** new best V=0.87166021 (1-V=1.2834e-01) at R=100k/s (T_w*=8.349ns, kept=0.881) @ iter 0 ***
+===== DONE  best V=0.87166021 (1-V=1.2834e-01) at R=100k/s @ iter 0 =====
