@@ -42,7 +42,7 @@ for name in ('A', 'B', 'C'):
         print(f'a {name} lambda {lam:.3f}: R exact {Re[-1] / 1e3:.2f}k rule {Rr[-1] / 1e3:.2f}k')
     out['a'][name] = dict(V_th=vt, C_mean=m0, C=(lams * m0).tolist(), R_exact=Re, R_rule=Rr)
 
-for name in tuple(registry.DES) + registry.HANDS:            # the designs and the hand-tuned cuts they start from
+for name in tuple(registry.DES) + registry.HANDS:            # the designs and the hand-tuned cuts
     d = load(name); p = cloud(d)
     Cb, wb = p[0].numpy(), p[1].numpy()
     # mean C over the coincidences at zero delay: pair weight w_i w_j eta_i eta_j e^{-(G_i+G_j) t_g} 2 G_i G_j/(G_i+G_j)

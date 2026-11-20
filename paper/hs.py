@@ -1,5 +1,5 @@
-"""The paper's numbers (CPU) -> hs.json: designs A-F (each the best iterate of an L-BFGS run started from the hand-tuned
-cavity that is best at its target), those hand-tuned cavities, and the designs started from the uncut cavity
+"""The paper's numbers (CPU) -> hs.json: designs A-F (each the best iterate of an L-BFGS run started from a hand-tuned
+cavity), the hand-tuned cavities (the designs' baselines and starts), and the designs started from the uncut cavity
 (Supplement 1, Section S8, A'-F') with the uncut cavity itself.
 
     designs   v7_handstart99_k12 (A, V >= 0.99), v7_handstart97_k9 (B, 0.97), v7_handstart95_k8 (C, 0.95),
@@ -7,13 +7,14 @@ cavity that is best at its target), those hand-tuned cavities, and the designs s
               the checkpoint of the best iterate (designs/checkpoints/), its v5 dump and the run's campaign.log
               (data/runs/<run>/)
     hand      the uncut cavity with front cells 4..k-1 removed (n = k - 4 periods), each re-pinned onto D2 and scored
-              once (runs v7_hand_k<k>): k12 (n = 8: A, D), k9 (n = 5: B, E), k8 (n = 4: C), k7 (n = 3: F); each design
-              run's it0 reproduces its cut
+              once (runs v7_hand_k<k>): the baselines k12 (n = 8: A, D), k9 (n = 5: B, E), k8 (n = 4: C), k6 (n = 2:
+              F), and k7 (n = 3), where the run of F started; each design run's it0 reproduces its start
     uncut     the six targets optimized from the uncut cavity (runs v7_gds120_*_mfs80_dftwq_32_15) and the uncut cavity
               (their it0)
 For every device, on the objective's own cloud (ObjectiveV6 as in the runs): the figures of merit, the pair rate at
 each visibility threshold, the visibility at each rate, the visibility-rate curve, the layout and the fabrication
-audit; for the designs also the run (each run's own objective over its accepted iterates); and the timing of one
+audit; for the designs also the run (each run's own objective over its accepted iterates, at registry.ETA_FIB:
+traces.py); and the timing of one
 excitation at design A's cloud-mean cooperativity and linewidth (Fig. 1b, exact two-level atom + cavity).
 
     python hs.py
@@ -29,7 +30,8 @@ import torch
 from scipy.integrate import solve_ivp
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / 'rule'))
-from registry import DES, RUNS, UNCUT, UNCUT_SEED, X_SHIFT, checkpoint, dump_path, partner, tload  # noqa: E402
+from registry import (DES, ETA_FIB, HANDS, RUN_ETA_FIB, RUNS, UNCUT, UNCUT_SEED, X_SHIFT, checkpoint, dump_path,  # noqa: E402
+                      partner, start, tload)
 from atomcavity.analysis import design_layout, fab_audit  # noqa: E402
 from atomcavity.geometry import parse_cells  # noqa: E402
 from rule import cloud, moments, o  # noqa: E402
@@ -69,6 +71,20 @@ def traj(kind, log):
     return [rows[k] for k in sorted(rows)], ended
 
 
+def run_traj(kind, log, run):
+    """traj at the paper's eta_fib: the max-rate runs' rates scale as eta_fib^2 (their windows do not change); the
+    fixed-rate runs' visibilities come from traces.json (traces.py)."""
+    t, ended = traj(kind, log)
+    if kind == 'V':
+        for r in t:
+            r['R'] *= (ETA_FIB / RUN_ETA_FIB) ** 2
+    elif ETA_FIB != RUN_ETA_FIB:
+        tr = {r['it']: r for r in json.loads((HERE / 'traces.json').read_text())[run]}
+        for r in t:
+            r.update(V=tr[r['it']]['V'], R=tr[r['it']]['R'], feasible=tr[r['it']]['feasible'])
+    return t, ended
+
+
 def curve(prep):
     _, _, _, k, D = prep
     with torch.no_grad():
@@ -88,6 +104,7 @@ def score(d):
         with torch.no_grad():
             _, Rt, at = o(*args)
         R_at[str(vt)] = dict(R_k=float(Rt) / 1e3, T_w_ns=at['T_w_ns'], kept=at['kept'], feasible=bool(at['feasible']))
+    eta = at['eta_mean']                                     # at the paper's eta_fib (the dump's aux has the run's)
     for rf in RATES:
         o.P['R_floor'], o.P['V_target'] = rf, 0.99
         with torch.no_grad():
@@ -101,7 +118,7 @@ def score(d):
     R, Vb = curve(prep)
     tw = d.get('tweezer_aux') or {}
     fom = dict(V_max=a['V_max'], Q=a['Q'], kappa_GHz=a['kappa_tot_2pi_GHz'], beta=a['beta'], g_GHz=a['g_center_2pi_GHz'],
-               C_center=a['C_center'], C_mean=a['C_mean'], sigma_r=mo['sigma_r'], eta=a['eta_mean'], q=a['q_mean'],
+               C_center=a['C_center'], C_mean=a['C_mean'], sigma_r=mo['sigma_r'], eta=eta, q=a['q_mean'],
                dark=a['dark_mean'], fourg_over_kappa=a.get('fourg_over_kappa'), trap_uK=tw.get('depth_uK'),
                trap_sigma_nm=tw.get('sigma_nm'), trap_z_nm=tw.get('z_nm'))
     # the objective's own V_max at T -> 0 and the reduced model need the full curve: check the dump's V_max
@@ -148,16 +165,20 @@ def main():
         ckf, v5f, logf = design_files(name)
         ck, d = tload(ckf), tload(v5f)
         it = int(ck['iter'])
-        t, ended = traj(kind, logf)
+        t, ended = run_traj(kind, logf, run)
         assert t[-1]['it'] == it or not ended, (name, t[-1]['it'], it)            # the design is the last accept
         s = score(d)
-        if kind == 'V':
-            assert abs(s['R_at'][str(tgt)]['R_k'] * 1e3 - d['aux']['R_per_s']) <= 1e-6 * d['aux']['R_per_s'], name
-        else:
+        if kind == 'V':                     # the run's own score, at the paper's eta_fib
+            R_run = d['aux']['R_per_s'] * (ETA_FIB / RUN_ETA_FIB) ** 2
+            assert abs(s['R_at'][str(tgt)]['R_k'] * 1e3 - R_run) <= 1e-6 * R_run, name
+        elif ETA_FIB == RUN_ETA_FIB:
             assert abs(s['V_at'][f'{tgt:.0e}']['V'] - d['aux']['V_at_Tw']) < 2e-6, name
+        else:
+            assert abs(s['V_at'][f'{tgt:.0e}']['V'] - t[-1]['V']) < 2e-6, name
         lay, fab = layout(ck['theta'], k, ck['atom_cx_eval'])
-        out['designs'][name] = dict(run=run, iter=it, ended=ended, k=k, n=k - 4, partner=partner(name), kind=kind,
-                                    target=tgt, color=col, marker=mk, traj=t, layout=lay, fab=fab, **s)
+        out['designs'][name] = dict(run=run, iter=it, ended=ended, k=k, n=k - 4, partner=partner(name),
+                                    start=start(name), kind=kind, target=tgt, color=col, marker=mk, traj=t, layout=lay,
+                                    fab=fab, **s)
         f = s['fom']
         tv = (f"R {s['R_at'][str(tgt)]['R_k']:.2f}k at V >= {tgt}" if kind == 'V'
               else f"V {s['V_at'][f'{tgt:.0e}']['V']:.5f} at {tgt:.0e}/s")
@@ -166,14 +187,15 @@ def main():
               f"{f['sigma_r']:.3f} eta {f['eta']:.3f} q {100 * f['q']:.3f}% 1-s {100 * f['dark']:.3f}% V_max "
               f"{f['V_max']:.4f} trap {f['trap_uK']} uK {f['trap_sigma_nm']} nm; smallest feature "
               f"{min(fab['min_sx'], fab['min_sy']):.1f} gap {fab['min_gap']:.1f} rail {fab['rail']:.1f} nm")
-    for k in sorted({v[1] for v in DES.values()}, reverse=True):
+    for h in HANDS:
+        k = int(h[1:])
         ckf, v5f = hand_files(k)
         ck, d = tload(ckf), tload(v5f)
         s = score(d)
         cx = ck.get('atom_cx_eval', ck.get('atom_cx'))
         lay, fab = layout(ck['theta'], k, cx)
-        out['hand'][f'k{k}'] = dict(k=k, n=k - 4, designs=[n for n, v in DES.items() if v[1] == k], layout=lay,
-                                    fab=fab, **s)
+        out['hand'][h] = dict(k=k, n=k - 4, designs=[n for n in DES if partner(n) == h],
+                              started=[n for n in DES if start(n) == h], layout=lay, fab=fab, **s)
         f = s['fom']
         print(f"hand k{k} (n = {k - 4}): R@.99/.97/.95 " + '/'.join(f"{s['R_at'][str(v)]['R_k']:.2f}" for v in THRESHOLDS)
               + "k  V@1e4/5e4/1e5 " + '/'.join(f"{x['V']:.5f}" if x['V'] else '--' for x in s['V_at'].values())
@@ -184,7 +206,7 @@ def main():
         ckf, v5f, logf = design_files(f'{name}_from_uncut')
         ck, d = tload(ckf), tload(v5f)
         it = int(ck['iter'])
-        t, ended = traj(kind, logf)
+        t, ended = run_traj(kind, logf, run)
         s = score(d)
         lay, fab = layout(ck['theta'], 4, ck['atom_cx_eval'])
         out['uncut'][name] = dict(run=run, iter=it, ended=ended, kind=kind, target=tgt, traj=t, layout=lay, fab=fab, **s)

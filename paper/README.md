@@ -14,13 +14,14 @@ Set `PYTHON` to choose the interpreter. The figures go to `out/` as PDF and PNG 
 
 | Script | Writes | Paper |
 | --- | --- | --- |
+| `traces.py` | `traces.json`: the fixed-rate runs re-scored over their accepted iterates at η<sub>fib</sub> = 0.97 | Figs. 3b, S3c |
 | `hs.py` | `hs.json`: every figure of merit of designs A–F, the hand-tuned cavities, A′–F′ and the uncut cavity; the visibility–rate curves; the runs; the layouts | Table 1, Figs. 1b, 2, 3, Section S8 |
-| `fab_hs.py` | `fab_hs.json`: the designs and their hand-tuned starts at −2, 0 and +2 nm edge bias | Section S5 |
+| `fab_hs.py` | `fab_hs.json`: the designs and the hand-tuned cavities at −2, 0 and +2 nm edge bias | Section S5 |
 | `rule/rule.py` | `rule/rule.json`: the reduced model against the full objective | Section S4, Table S1 |
 | `rule/fig5_data.py` | `rule/fig5.json` | Fig. S1 |
 | `rule/fixed_rate_scale.py` | `rule/fixed_rate_scale.json`: D–F against the reduced model | Table S1 |
 | `rule/cstar_ladder.py` | `rule/cstar_ladder.json`: what each approximation of Eq. (S9) does to the optimal cooperativity | Table S1 (C\* column) |
-| `hand/pairs.py` | `hand/pairs.json`: the family of cuts n = 1 … 8 and the designs against their starts | Section S4, the hand-tuned baseline |
+| `hand/pairs.py` | `hand/pairs.json`: the family of cuts n = 1 … 8 and the designs against their baselines | Section S4, the hand-tuned baseline |
 | `bk_check.py` | `bk_check.json`: effective visibility against the Barrett–Kok fidelity | Section S6, Table S2 |
 | `polarization/pol.py` | `polarization/pol.json`: population error from a tilted excitation pulse | Section S7, Table S3 |
 | `fig1.py` | `out/fig1_node` | Fig. 1 |
@@ -30,8 +31,12 @@ Set `PYTHON` to choose the interpreter. The figures go to `out/` as PDF and PNG 
 | `seedstart.py` | `out/figS3_seedstart`, `out/figS4_seedstart_hand`; prints the rows of Table S4 | Section S8, Figs. S3, S4, Table S4 |
 | `paper_tables.py` | `out/tables.tex`: the rows of Table 1 and Tables S1–S3 and the numbers quoted in the text, from all the JSON files above | Tables 1, S1–S3 |
 
-`registry.py` names the devices (runs, kept cells, targets, colours) and the files they come from. `style.py` sets the
-figure style.
+`registry.py` names the devices (runs, kept cells, targets, colours, hand-tuned baselines) and the files they come
+from, and sets the waveguide-to-fiber efficiency of the figures of merit, η<sub>fib</sub> = 0.97. The runs used 0.99: at
+a fixed window every pair rate scales as η<sub>fib</sub><sup>2</sup> and the visibility does not depend on it, so the
+scripts re-score the objective inputs at 0.97. Each design is compared with the hand-tuned cut that is best at its
+target at 0.97; that is the cut its run started from for A–E, and n = 2 for F, whose run started from n = 3 (which does
+not reach 10<sup>5</sup> s<sup>−1</sup> at 0.97). `style.py` sets the figure style.
 
 ## Fonts
 

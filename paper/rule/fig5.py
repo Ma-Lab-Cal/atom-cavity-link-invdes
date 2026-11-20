@@ -1,5 +1,5 @@
-"""Fig. S1: the design rule against the exact objective, the designs with the hand-tuned cuts they started from (open
-markers) in (b) and (c) (needs fig5.json from fig5_data.py and ../hs.json from hs.py).
+"""Fig. S1: the design rule against the exact objective, the designs with their hand-tuned baselines (open markers) in
+(b) and (c) (needs fig5.json from fig5_data.py and ../hs.json from hs.py).
 
     python fig5.py
 """
@@ -46,7 +46,7 @@ label(ax[0], 'a', x=-0.27, y=1.0)
 L = D['b']['line']
 ax[1].plot(L['C'], 1 - np.array(L['V']), color=MUTED, lw=1.0)
 ax[1].text(0.12, 3.9e-3, 'reduced model, uniform $C$', fontsize=6, color=MUTED, va='bottom')
-for n in DES:                                                # each design and, open, the cut it started from
+for n in DES:                                                # each design and, open, its baseline
     hb, b = D['b'][DES[n]['partner']], D['b'][n]
     ax[1].plot(hb['C_tilde'], 1 - hb['V0'], MK[n], ms=4.0, mfc='white', mec=COL[n], mew=0.7, zorder=5)
     ax[1].plot(b['C_tilde'], 1 - b['V0'], MK[n], ms=4.0, color=COL[n], mec=INK, mew=0.5, zorder=6)
@@ -57,7 +57,7 @@ for vt in (0.99, 0.97, 0.95):
     ax[1].axhline(1 - vt, color=MUTED, lw=0.5, ls=':')
     ax[1].text(0.11, (1 - vt) * 1.08, f'$\\bar V = {vt}$', fontsize=5.8, color=MUTED, va='bottom')
 ax[1].set_xscale('log'); ax[1].set_yscale('log'); ax[1].set_xlim(0.1, 100); ax[1].set_ylim(2e-3, 0.2)
-ax[1].plot([], [], 'o', ms=4.0, mfc='white', mec=MUTED, mew=0.7, label='hand-tuned start')
+ax[1].plot([], [], 'o', ms=4.0, mfc='white', mec=MUTED, mew=0.7, label='hand-tuned baseline')
 ax[1].legend(loc='lower right', handlelength=1.0, fontsize=6)
 ax[1].set_xlabel('mean $C$ of the coincidences, $\\tilde C$'); ax[1].set_ylabel('$1-\\bar V(0)$')
 label(ax[1], 'b', x=-0.27, y=1.0)
@@ -66,7 +66,7 @@ label(ax[1], 'b', x=-0.27, y=1.0)
 for n in ('A', 'B', 'C'):
     c = D['c'][n]
     ax[2].plot(np.array(c['R']) / 1e3, 1 - np.array(c['V']), color=COL[n], lw=0.8, ls=(0, (2.5, 1.5)))
-for n, d in DES.items():                                      # each design at its target and, open, its start there
+for n, d in DES.items():                                      # each design at its target and, open, its baseline there
     h = HAND[d['partner']]
     if d['kind'] == 'V':
         vt = d['target']

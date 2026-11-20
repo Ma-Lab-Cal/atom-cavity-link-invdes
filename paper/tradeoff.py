@@ -1,6 +1,6 @@
 """Fig. S2: the edge-bias tolerance of the designs that maximize the rate at a visibility threshold (A-C, a) and of
-those that maximize the visibility at a fixed rate (D-F, b), each with the hand-tuned cut it started from (dashed, in
-the design's colour): each target after each biased structure is tuned back onto the D2 line (needs hs.json from hs.py
+those that maximize the visibility at a fixed rate (D-F, b), each with its hand-tuned baseline (dashed, in the
+design's colour): each target after each biased structure is tuned back onto the D2 line (needs hs.json from hs.py
 and fab_hs.json from fab_hs.py).
 
     python tradeoff.py
@@ -27,7 +27,7 @@ def frame():
 
 
 def bias(ax, n, key, val, off):
-    """The target of design n at each bias (solid) and of the cut it started from (dashed, open markers)."""
+    """The target of design n at each bias (solid) and of its baseline (dashed, open markers)."""
     out = []
     for name, ls, filled in ((DES[n]['partner'], HAND_LS, False), (n, '-', True)):
         c = F.get(name, {})
@@ -52,7 +52,7 @@ for k, n in enumerate('ABC'):
     vt = DES[n]['target']
     ys = bias(axa, n, 'R_at', lambda x, vt=vt: x[str(vt)]['R_k'], (k - 1) * 0.07)
     if ys[1]:
-        up = n != 'B'                                        # B's label below its line, clear of C's start
+        up = n != 'B'                                        # B's label below its line, clear of C's baseline
         axa.annotate(f'{n} at $\\bar V \\geq {vt}$', (-1.0, 0.5 * (ys[1][0] + ys[1][1])), xytext=(0, 3 if up else -3),
                      textcoords='offset points', ha='center', va='bottom' if up else 'top', fontsize=6, color=INK)
 bias_axis(axa); axa.set_ylim(0, 88)
@@ -67,7 +67,7 @@ for k, n in enumerate('DEF'):
               (k - 1) * 0.07)
     if ys[1]:
         axb.annotate(f'{n} at {RATE[rf]} s$^{{-1}}$', (-1.0, np.sqrt(ys[1][0] * ys[1][1])), xytext=(0, -3),
-                     textcoords='offset points', ha='center', va='top', fontsize=6, color=INK)     # below: the start lies above
+                     textcoords='offset points', ha='center', va='top', fontsize=6, color=INK)     # below: the baseline lies above
     for y, filled in zip(ys, (False, True)):           # a corner that cannot reach R0: an arrow at the top edge
         for b, yb in zip(bs, y or []):
             if np.isnan(yb):

@@ -1,7 +1,7 @@
-"""LaTeX rows of the paper's tables and the numbers quoted in the text, for designs A-F and the hand-tuned cuts they
-start from -> out/tables.tex (also printed).
+"""LaTeX rows of the paper's tables and the numbers quoted in the text, for designs A-F and their hand-tuned
+baselines -> out/tables.tex (also printed).
 
-Main text: Table 1 (each design beside its start). Supplement: Table S1 (the reduced model, with the starts), S2
+Main text: Table 1 (each design beside its baseline). Supplement: Table S1 (the reduced model, with the baselines), S2
 (Barrett-Kok), S3 (1-degree tilt); also the C* ladder behind Table S1's C* column and the rows of the whole cut family,
 which are not tables of the paper (Table S4 is printed by seedstart.py). Reads hs.json, rule/rule.json,
 rule/fixed_rate_scale.json, rule/fig5.json, rule/cstar_ladder.json, bk_check.json, hand/pairs.json and
@@ -92,7 +92,7 @@ emit('kept & ' + ' & '.join(f"{at_target(H[partner(n)], n)['kept']:.2f} & {at_ta
 
 
 def fx(v, fmt='.4f'):
-    """A value, or -- where the reduced model has no point (the hand-tuned n = 3 cut at 1e5 /s)."""
+    """A value, or -- where the reduced model has no point (a hand-tuned cut at 1e5 /s)."""
     return format(v, fmt) if v is not None and math.isfinite(v) else '--'
 
 
@@ -115,7 +115,7 @@ for n in NAMES:
         else:
             f = FRS[dev]
             cs = '--' if hand else f"{LAD[n]['gate']:.2f}"
-            emit(f"{lab} & {RLAB[D[n]['target']]} & {f['C_mean']:.2f} & {cs} & {f['C_opt_reduced']:.2f} & "
+            emit(f"{lab} & {RLAB[D[n]['target']]} & {f['C_mean']:.2f} & {cs} & {fx(f['C_opt_reduced'], '.2f')} & "
                  f"{f['C_opt']:.2f} & {vm} & {f['V']:.4f}/{fx(f['V_reduced'])}" r' \\')
     if n == 'C':
         emit(r'\midrule' + '\n' + r' & $R_0$ & $\langle C\rangle$ & $C^{*}$ & red. & full & $\Vbar_{\max}$ & $\Vbar$ \\'

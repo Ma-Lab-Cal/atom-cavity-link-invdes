@@ -23,10 +23,11 @@ RATE = {1e4: '$10^{4}$', 5e4: '$5\\times10^{4}$', 1e5: '$10^{5}$'}     # R0 (s^-
 FAINT = '#d4d4d4'
 
 
-def runs(ax, names, val):
-    """Each uncut-cavity run over its accepted iterates (solid), the final value of the main-text design (dotted)."""
+def runs(ax, names, val, keep=lambda r: True):
+    """Each uncut-cavity run over its accepted iterates that pass keep (solid), the final value of the main-text
+    design (dotted)."""
     for n in names:
-        rows = S[n][0]
+        rows = [r for r in S[n][0] if keep(r)]
         it = np.array([r['it'] for r in rows]); y = np.array([val(r) for r in rows])
         ax.axhline(val(DES[n]['traj'][-1]), color=COL[n], lw=0.7, ls=MAIN_LS)
         ax.plot(it, y, color=COL[n], lw=0.9, label=lab(n))
@@ -84,7 +85,7 @@ front(ax[1], 'ABC', at_rate)
 ax[1].set(xlim=(0, 78), ylim=(0.943, 0.995))
 legend(ax[1], loc='lower left')
 
-runs(ax[2], 'DEF', lambda r: 1 - r['V'])
+runs(ax[2], 'DEF', lambda r: 1 - r['V'], lambda r: r['feasible'])     # at the paper's eta_fib F' starts below R0
 ax[2].set_yscale('log'); ax[2].set_ylim(3e-3, 1.0); ax[2].set_ylabel('$1-\\bar V$ at the target rate', labelpad=1.5)
 legend(ax[2], loc='upper right')
 
@@ -101,8 +102,9 @@ save(fig, 'figS3_seedstart')
 
 
 def vs_hand(ax, names, at, at_cut, show):
-    """Fig. S4: front of each uncut-cavity design (solid, filled marker at its target) and of the hand-tuned cut for the
-    same target (dashed, open circle at the target where it lies inside the panel); faint lines at the targets."""
+    """Fig. S4: front of each uncut-cavity design (solid, filled marker at its target) and of the hand-tuned baseline
+    for the same target (dashed, open circle at the target where it lies inside the panel); faint lines at the
+    targets."""
     for n in names:
         s, h = S[n][1], HAND[DES[n]['partner']]
         ax.plot(np.array(h['R']) / 1e3, h['Vbest'], color=COL[n], lw=0.9, ls=HAND_LS, zorder=2)

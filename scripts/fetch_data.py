@@ -1,11 +1,14 @@
-"""Download the two files that are too large for git, from the repository's release `data-v1`:
+"""Download the files that are too large for git, from the repository's release `data-v1`:
 
     coinc_pairs_tp120_gate3sigma_field_cav.npz  (416 MB)  -> src/atomcavity/data/
         the objective's two-node coincidence table (scripts/tables/coinc_table.py makes it, ~3 h on 26 cores)
-    objective_inputs.tar                        (449 MB)  -> data/runs/<run>/v5_it*.pt
+    objective_inputs.tar                        (474 MB)  -> data/runs/<run>/v5_it*.pt
         the objective inputs of every evaluated design (optimize.py --dump_v5): what paper/ re-scores
+    trace_inputs.tar                            (853 MB)  -> data/runs/<run>/v5_it*.pt
+        the objective inputs of every accepted iterate of the fixed-rate runs (D-F, D'-F'): what paper/traces.py
+        re-scores
 
-    python scripts/fetch_data.py [--only table | dumps]
+    python scripts/fetch_data.py [--only table | dumps | traces]
 
 Each file is checked against its SHA-256. Without network access to the release, `gh release download data-v1 --repo
 Ma-Lab-Cal/atom-cavity-link-invdes` (GitHub CLI) gets the same files.
@@ -25,7 +28,8 @@ REPO, TAG = 'Ma-Lab-Cal/atom-cavity-link-invdes', 'data-v1'
 ASSETS = {
     'table': ('coinc_pairs_tp120_gate3sigma_field_cav.npz',
               'a6fe2f19fde92621ccf53cbbe8f23f0c277450758b46d7bdefcd578008bdc359'),
-    'dumps': ('objective_inputs.tar', 'ebf451cf68efb6bc169a9a94d0d4f6df45b110259987017950d8e6829f4da28c'),
+    'dumps': ('objective_inputs.tar', '0fd4fe8c6b3ce615c840a3ca489f2cdc45f6b3502d6300ccd5cd775de7faf5a4'),
+    'traces': ('trace_inputs.tar', '50fcd07808e550aa2476d380f0c6256ddebaa956aa38dbe7add5ce71a7d1596f'),
 }
 
 

@@ -1,6 +1,6 @@
 """The effective visibility against the Barrett-Kok fidelity of a time-bin link (CPU) -> bk_check.json
 
-For designs A-F and the hand-tuned cuts they start from (registry.py), on each device's own cloud:
+For designs A-F and their hand-tuned baselines and starts (registry.py), on each device's own cloud:
     HOM     Vbar(T) and R_pair(T) of the paper's objective (ObjectiveV6, coincidences |t1 - t2| <= T)
     BK      the Barrett-Kok fidelity F(T) and herald rate R_BK(T) of atomcavity.objective_bk (two rounds with a spin
             flip, one click per round, detectors open [t_g, t_g + T] in each round; photons scattered by the dark atom
@@ -37,7 +37,7 @@ import registry  # noqa: E402
 TARGETS = (('V', 0.99), ('V', 0.97), ('V', 0.95), ('R', 1e4), ('R', 5e4), ('R', 1e5))
 DES = {n: (registry.dump_path(n), registry.target(n)) for n in registry.DES}
 DES.update({k: (registry.dump_path(k), None) for k in registry.HANDS})
-bk = ObjectiveBK(dict(t_p_ps=120.0, gate='3sigma_field', T_att_us=5.0, T_w_max_ns=30.0, eta_fib=0.99))
+bk = ObjectiveBK(dict(t_p_ps=120.0, gate='3sigma_field', T_att_us=5.0, T_w_max_ns=30.0, eta_fib=registry.ETA_FIB))
 T_LO = float(bk.table.T[1])                    # 10.4 ps: the table's first window
 
 

@@ -16,7 +16,7 @@ Jobs (each takes one B200; ATOMCAVITY_GPU=H200,B200 gives a fallback list):
     v7_handstart*                       the optimizations of designs A-F from their hand-tuned cavities
     v7_gds120_*_mfs80_dftwq_32_15       the same targets optimized from the uncut cavity (Supplement S8)
     v7_paper_hs<d>[_b2, _b-2]           designs A-F evaluated once (fields for Fig. 1) and at +-2 nm edge bias
-    v7_paper_hand_k<k>_b2, _b-2         the hand-tuned starts at +-2 nm edge bias
+    v7_paper_hand_k<k>_b2, _b-2         the hand-tuned cavities of the paper at +-2 nm edge bias
 
 Each optimization is the last launch logged in data/runs/<job>/commands.txt; some runs were resumed with flags that
 changed on the way (see data/README.md), so a rerun from scratch follows the same method but not necessarily the same
@@ -143,7 +143,7 @@ JOBS = {
     **{f'v7_paper_hand_k{k}_b{b}': ['--campaign', f'V7_PAPER_HAND_K{k}_B{b}', '--init', f'{DES}/hand_n{k - 4}.json',
                                     '--keep_cells', f'{k}-69'] + BIAS[b] + TGT[t] + EVAL + NO_REPIN + SEED_DOMAIN + M32
        + V7 + BAND
-       for k, t in ((12, 'V99'), (9, 'V97'), (8, 'V95'), (7, 'R100k')) for b in ('2', '-2')},
+       for k, t in ((12, 'V99'), (9, 'V97'), (8, 'V95'), (7, 'R100k'), (6, 'R100k')) for b in ('2', '-2')},
 }
 
 LOCK_STALE_S = 1800                    # a run whose heartbeat is older than this is dead

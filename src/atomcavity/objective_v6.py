@@ -167,7 +167,10 @@ class ObjectiveV6:
         self.dev = device
         tp = float(self.P['t_p_ps'])
         self.table = CoincidenceTable(tp, self.P['rule'], device=device, gate=self.P['gate'], cavity=self.P['cavity'])
-        if abs(self.table.eta_fib - float(self.P['eta_fib'])) > 1e-12:
+        # every term of the 'pairs' table scales as (beta eta_fib)^2, so another eta_fib is the table at beta scaled by
+        # eta_fib / table.eta_fib; the other rules hold their own eta_fib
+        self.eta_scale = float(self.P['eta_fib']) / self.table.eta_fib
+        if abs(self.eta_scale - 1.0) > 1e-12 and self.P['rule'] != 'pairs':
             raise ValueError('eta_fib differs from the coincidence table')
         if self.P['leak']:
             if tp not in LEAK:
@@ -260,8 +263,9 @@ class ObjectiveV6:
         w = torch.as_tensor(w, dtype=torch.float64, device=self.dev)
         Cb, wb, C_n = self.bins(C_box, coords, pos, w)
         k = self._kernels(Cb, wb, beta, kappa)
-        D = (self.table.pair_curves(Cb, wb, wb, beta, kappa=kappa),
-             self.table.pair_curves(Cb, wb * (1 - k['h']), wb * (1 - k['h']), beta, kappa=kappa))
+        bt = beta * self.eta_scale
+        D = (self.table.pair_curves(Cb, wb, wb, bt, kappa=kappa),
+             self.table.pair_curves(Cb, wb * (1 - k['h']), wb * (1 - k['h']), bt, kappa=kappa))
         return Cb, wb, C_n, k, D
 
     def __call__(self, C_box, coords, beta, kappa, pos, w):

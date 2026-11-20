@@ -51,3 +51,19 @@ def test_rescore(objective, run, dump, R_floor, value):
     assert a['feasible'] and got == pytest.approx(value, rel=1e-7)
     it = int(dump[5:8])
     assert got == pytest.approx(_logged(run, it, R_floor), abs=5.01e-9 if R_floor else 5.01)
+
+
+def test_eta_fib_scaling(objective):
+    """Another waveguide-to-fiber efficiency (the paper's 0.97) keeps the window at the threshold and scales the pair
+    rate by its square (design A)."""
+    path = RUNS / 'v7_handstart99_k12' / 'v5_it172.pt'
+    if not path.exists():
+        pytest.skip(f'{path.relative_to(ROOT)} is not here (python scripts/fetch_data.py --only dumps)')
+    from atomcavity.objective_v6 import ObjectiveV6
+    d = torch.load(path, map_location='cpu', weights_only=False)
+    args = (torch.as_tensor(d['C']), d['coords'], d['beta'], d['kappa'], d['pos'], d['w'])
+    with torch.no_grad():
+        _, R, a = objective(*args)
+        _, R97, a97 = ObjectiveV6(dict(PARAMS, eta_fib=0.97))(*args)
+    assert a97['T_w_ns'] == pytest.approx(a['T_w_ns'], rel=1e-9)
+    assert float(R97) == pytest.approx(float(R) * (0.97 / 0.99) ** 2, rel=1e-9)

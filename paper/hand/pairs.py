@@ -1,11 +1,11 @@
-"""The hand-tuned cuts against the designs that start from them (Supplement 1, Section S4) -> pairs.json
+"""The hand-tuned cuts against the designs they are the baselines of (Supplement 1, Section S4) -> pairs.json
 
 Family: the uncut cavity with its first n = k - 4 front periods removed (cells 4..k-1), n = 1 to 8, each simulated
 once (runs v7_hand_k<k>, data/runs/). For each cut: the figures of merit, the value at
 each of the six targets (R at V_th = 0.99, 0.97, 0.95; Vbar at R0 = 1e4, 5e4, 1e5; nan where it cannot reach the
-target) and the designs that start from it (registry.py).
+target) and the designs whose runs start from it (registry.py).
 
-Gain decomposition (full model) from each design's start to the design, at the design's target: the cut's cloud with
+Gain decomposition (full model) from each design's baseline to the design, at the design's target: the cut's cloud with
 the design's beta (step 'beta'), then also with the design's <C> reached through kappa at fixed g (C -> lam C,
 kappa -> kappa / lam; step 'C'), and the design itself; the last ratio is what the design's cloud (the shape of the C
 distribution over the trap: spread, g0, trap) adds.

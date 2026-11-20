@@ -1,8 +1,9 @@
 """Figs. 2 and 3: the designs for a visibility threshold (A-C, Fig. 2) and for a fixed pair rate (D-F, Fig. 3), each
-beside the hand-tuned cut it started from (dashed, in the design's colour): (a) top views to scale and aligned, within
-7 um of the trap, (b) the runs (each run's own objective over the accepted iterates; dashed: the cut it started from),
+beside its hand-tuned baseline (dashed, in the design's colour; the cut its run started from, except for F: registry.
+BASELINE): (a) top views to scale and aligned, within 7 um of the trap, (b) the runs (each run's own objective over the
+accepted iterates that reach the target; dashed: the baseline),
 (c) the visibility-rate trade-off, taking at each rate the best window up to 30 ns (axis limits cut to the design
-targets; open circles: the starts at the same target; faint lines across the panel at the targets), (d, e) hole axes along the beam (x) and across it (y), (f) lattice
+targets; open circles: the baselines at the same target; faint lines across the panel at the targets), (d, e) hole axes along the beam (x) and across it (y), (f) lattice
 pitch and (g) beam width along the beam, in a 2 x 2 grid (needs hs.json from hs.py).
 
     python designs.py
@@ -59,7 +60,7 @@ def figure(names, runs, trade, out):
     axC = [fig.add_axes([(69.0 + 62.0 * (k % 2)) / 183, (y0 + (1 - k // 2) * (hg + gy)) / H, 48.0 / 183, hg / H])
            for k in range(4)]
 
-    # a: each design below the hand-tuned cut it started from, to scale and aligned
+    # a: each design below its hand-tuned baseline, to scale and aligned
     for i, n in enumerate(names):
         col, hk = COL[n], DES[n]['partner']
         for key, y0_, hand in ((hk, -i * PAIR, True), (n, -i * PAIR - GAP, False)):
@@ -119,45 +120,45 @@ def trade_rate(ax, names):
 
 
 def trade_vis(ax, names):
-    """Fig. 3c: the same for D-F; markers: the targets, open circles: the starts at the same rate (F's start reaches
-    10^5 s^-1 only below the plotted range); faint lines across the panel at the target rates."""
+    """Fig. 3c: the same for D-F; markers: the targets, open circles: the baselines at the same rate (F's baseline
+    reaches 10^5 s^-1 only below the plotted range); faint lines across the panel at the target rates."""
     for n in names:
         rf = DES[n]['target']
         ax.axvline(rf / 1e3, color=FAINT, lw=0.5, zorder=1)
         trade_curves(ax, n)
         v = HAND[DES[n]['partner']]['V_at'][f'{rf:.0e}']['V']
-        if v >= 0.86:
+        if v is not None and v >= 0.86:
             start_mark(ax, n, rf / 1e3, v)
         ax.plot([], [], color=COL[n], label=f'{n}: {RATE[rf]} s$^{{-1}}$')
         ax.plot(rf / 1e3, DES[n]['V_at'][f'{rf:.0e}']['V'], MK[n], ms=4.0, color=COL[n], mec=INK, mew=0.5, zorder=6,
                 clip_on=False)
-    trade_axes(ax, (0, 104), (0.86, 0.997), 'max $\\bar V$ at $R_0$ =')
+    trade_axes(ax, (0, 104), (0.86, 0.997), 'max $\\bar V$ at $R_0$ =', 'hand-tuned baseline')   # F did not start there
 
 
 def trade_curves(ax, n):
-    """Design n (solid) and the cut it started from (dashed): visibility versus pair rate at the best window."""
+    """Design n (solid) and its baseline (dashed): visibility versus pair rate at the best window."""
     h = HAND[DES[n]['partner']]
     ax.plot(np.array(h['R']) / 1e3, h['Vbest'], color=COL[n], lw=0.9, ls=HAND_LS, zorder=2)
     ax.plot(np.array(DES[n]['R']) / 1e3, DES[n]['Vbest'], color=COL[n], zorder=3)
 
 
 def start_mark(ax, n, x, y):
-    """Open circle on the dashed curve of design n's start at the target."""
+    """Open circle on the dashed curve of design n's baseline at the target."""
     ax.plot(x, y, 'o', ms=3.4, mfc='none', mec=COL[n], mew=0.8, zorder=7, clip_on=False)   # above the target marker
 
 
-def trade_axes(ax, xl, yl, title):
+def trade_axes(ax, xl, yl, title, leg='hand-tuned start'):
     ax.set(xlim=xl, ylim=yl)
     ax.set_xlabel('pair rate $R$ (10$^3$ s$^{-1}$)', labelpad=1.0)
     ax.set_ylabel('visibility $\\bar V$ (best window)', labelpad=1.5)
     h = ax.get_legend_handles_labels()[0] + [Line2D([], [], color=MUTED, lw=0.9, ls=HAND_LS, marker='o', ms=3.0,
-                                                    mfc='white', mec=MUTED, mew=0.7, label='hand-tuned start')]
+                                                    mfc='white', mec=MUTED, mew=0.7, label=leg)]
     ax.legend(handles=h, loc='lower left', handlelength=1.8, borderaxespad=0.2, fontsize=5.5, title=title,
               title_fontsize=5.5, labelspacing=0.25)
 
 
 def runs_rate(ax, names):
-    """Fig. 2b: the pair rate at each run's threshold over the accepted iterates; dashed: the cut it started from."""
+    """Fig. 2b: the pair rate at each run's threshold over the accepted iterates; dashed: the baseline."""
     for n in names:
         d = DES[n]; col = COL[n]; vt = d['target']
         rows = d['traj']
@@ -172,10 +173,11 @@ def runs_rate(ax, names):
 
 
 def runs_vis(ax, names):
-    """Fig. 3b: 1 - Vbar at each run's rate over the accepted iterates; dashed: the cut it started from."""
+    """Fig. 3b: 1 - Vbar at each run's rate over the accepted iterates that reach it (at the paper's eta_fib the
+    first iterates of F do not); dashed: the baseline."""
     for n in names:
         d = DES[n]; col = COL[n]; rf = d['target']
-        rows = d['traj']
+        rows = [r for r in d['traj'] if r['feasible']]
         it = np.array([r['it'] for r in rows]); y = 1 - np.array([r['V'] for r in rows])
         ax.axhline(1 - HAND[d['partner']]['V_at'][f'{rf:.0e}']['V'], color=col, lw=0.6, ls=HAND_LS)
         ax.plot(it, y, color=col, lw=0.9, label=f'{n}: $R_0$ = {RATE[rf]} s$^{{-1}}$')

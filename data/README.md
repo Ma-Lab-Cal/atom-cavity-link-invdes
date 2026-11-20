@@ -2,7 +2,9 @@
 
 `runs/<job>/` holds the outputs of each simulation of the paper, one folder per job of `scripts/modal_app.py`. All jobs
 used the 32 × 32 × 15 nm mesh, the 120-ps excitation pulse, the 216.2-ps detector gate and the explicit-cavity
-coincidence table. They ran on Modal GPUs with fdtdx `e7b2776` plus the patches in `third_party/fdtdx/`.
+coincidence table. They ran on Modal GPUs with fdtdx `e7b2776` plus the patches in `third_party/fdtdx/`. Their logs
+report rates and visibilities at a waveguide-to-fiber efficiency η<sub>fib</sub> = 0.99; the paper's figures of merit
+use 0.97, which `paper/` applies when it re-scores the objective inputs (`paper/registry.py`).
 
 | Job | What | Used for |
 | --- | --- | --- |
@@ -14,7 +16,7 @@ coincidence table. They ran on Modal GPUs with fdtdx `e7b2776` plus the patches 
 | `v7_gds120_{v99,v97,v95,r10k,r50k,r100k}_mfs80_dftwq_32_15` | the same six targets optimized from the uncut cavity (A′–F′); the `v95` run's iteration 0 is the uncut cavity | Section S8, Figs. S3, S4, Table S4 |
 | `v7_paper_hs<d>` | designs A–F evaluated once at their own resonance, with the field planes | Fig. 1 (A), Section S5 (0 nm) |
 | `v7_paper_hs<d>_b2`, `_b-2` | designs A–F at ±2 nm edge bias | Section S5, Fig. S2 |
-| `v7_paper_hand_k<k>_b2`, `_b-2`, k = 12, 9, 8, 7 | the hand-tuned starts at ±2 nm edge bias | Section S5, Fig. S2 |
+| `v7_paper_hand_k<k>_b2`, `_b-2`, k = 12, 9, 8, 7, 6 | the hand-tuned cavities at ±2 nm edge bias (k = 6: the baseline of F) | Section S5, Fig. S2 |
 
 ## Files
 
@@ -38,11 +40,13 @@ coincidence table. They ran on Modal GPUs with fdtdx `e7b2776` plus the patches 
   - C on the atom box;
   - the tweezer potential (`U_*_uK`) and the sampled thermal cloud;
   - the device's Q, κ, β, ⟨C⟩ and rate.
-- `v5_it<i>.pt` (`--dump_v5`; release asset `objective_inputs.tar`, `python scripts/fetch_data.py`): the exact inputs
+- `v5_it<i>.pt` (`--dump_v5`; release assets `objective_inputs.tar` and `trace_inputs.tar`, `python
+  scripts/fetch_data.py`): the exact inputs
   of the objective at iteration i. These are C on the atom box, the box coordinates, β, κ, the Boltzmann cloud
-  (positions and weights) and the run's diagnostics (`aux`, `tweezer_aux`). Only the iterates the paper reports are
-  kept: the best of each optimization, iteration 0 of each evaluation, and iteration 0 of the uncut-cavity run.
-  `paper/` re-scores these without a field solve.
+  (positions and weights) and the run's diagnostics (`aux`, `tweezer_aux`). `objective_inputs.tar` holds the iterates
+  the paper reports: the best of each optimization, iteration 0 of each evaluation, and iteration 0 of the
+  uncut-cavity run. `trace_inputs.tar` holds every accepted iterate of the fixed-rate runs (D–F, D′–F′), whose
+  visibility at the target rate depends on η<sub>fib</sub>. `paper/` re-scores these without a field solve.
 
 ## Run history
 

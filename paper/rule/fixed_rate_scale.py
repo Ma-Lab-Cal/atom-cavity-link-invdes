@@ -20,7 +20,7 @@ from rule import C_star, Reduced, T_ATT, T_MAX, cloud, exact_curves, load, momen
 HERE = Path(__file__).resolve().parent
 # the fixed-rate designs and their rates (registry.py)
 DESIGNS = tuple((n, n, t) for n, (_, _, (kind, t), _, _) in registry.DES.items() if kind == 'R')
-DESIGNS += tuple((registry.partner(n), registry.partner(n), t) for n, _, t in DESIGNS)    # and their hand-tuned starts
+DESIGNS += tuple((registry.partner(n), registry.partner(n), t) for n, _, t in DESIGNS)    # and their hand-tuned baselines
 
 
 def V_at_rate(counts, Rf, Tg=np.geomspace(1e-12, T_MAX, 300)):
@@ -46,9 +46,11 @@ for name, f, Rf in DESIGNS:
     Cb, wb = prep[0].numpy(), prep[1].numpy()
     neg_r = lambda ll: (lambda v: 1.0 if v != v else -v)(V_at_rate(Reduced(Cb * math.exp(ll), wb, d['beta']).counts, Rf))
     rr = minimize_scalar(neg_r, bounds=(math.log(0.3), math.log(3.0)), method='bounded', options=dict(xatol=2e-3))
+    rr_ok = rr.fun < 1.0                    # else the reduced model reaches R0 nowhere on the scale: no optimum
     out[name] = dict(R0=Rf, C_mean=Cm, V=V, V_reduced=V_at_rate(Reduced(Cb, wb, d['beta']).counts, Rf),
                      C_star=C_star(V), lam_opt=math.exp(r.x), C_opt=Cm * math.exp(r.x), V_opt=-r.fun,
-                     C_opt_reduced=Cm * math.exp(rr.x), V_opt_reduced=-rr.fun)
+                     C_opt_reduced=Cm * math.exp(rr.x) if rr_ok else float('nan'),
+                     V_opt_reduced=-rr.fun if rr_ok else float('nan'))
     o = out[name]
     print(f"{name} R0 {Rf:.0e}: <C> {Cm:.3f}  C*(Vbar {V:.5f}) {o['C_star']:.3f}  full-model optimum lam {o['lam_opt']:.3f}"
           f" -> <C> {o['C_opt']:.3f} (Vbar {o['V_opt']:.5f})  reduced own cloud {o['V_reduced']:.5f}, its optimum <C> "

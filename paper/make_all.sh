@@ -8,7 +8,7 @@ export MPLBACKEND=Agg
 PY=${PYTHON:-python}
 run() { echo "### $1"; (cd "$(dirname "$1")" && "$PY" "$(basename "$1")"); }
 if [ "$1" != "--figures" ]; then
-    for s in hs.py fab_hs.py rule/rule.py rule/fig5_data.py rule/fixed_rate_scale.py rule/cstar_ladder.py \
+    for s in traces.py hs.py fab_hs.py rule/rule.py rule/fig5_data.py rule/fixed_rate_scale.py rule/cstar_ladder.py \
              hand/pairs.py bk_check.py polarization/pol.py; do run $s; done
 fi
 for s in fig1.py designs.py tradeoff.py seedstart.py rule/fig5.py; do run $s; done

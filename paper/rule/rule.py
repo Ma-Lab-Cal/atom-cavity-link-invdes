@@ -43,12 +43,12 @@ import registry  # noqa: E402
 
 # the designs for a visibility threshold and their thresholds (registry.py)
 DUMPS = {n: (None, t) for n, (_, _, (kind, t), _, _) in registry.DES.items() if kind == 'V'}
-DUMPS.update([(registry.partner(n), v) for n, v in list(DUMPS.items())])     # and the hand-tuned cuts they start from
+DUMPS.update([(registry.partner(n), v) for n, v in list(DUMPS.items())])     # and their hand-tuned baselines
 GAM = 2 * math.pi * 6.0666e6
 TP = 120e-12
 SIG = TP / (2 * math.sqrt(math.log(2)))
-T_ATT, ETA_FIB, T_MAX = 5e-6, 0.99, 30e-9
-o = ObjectiveV6(dict(V_target=0.95, T_att_us=5.0, t_p_ps=120.0, T_w_max_ns=30.0, eta_fib=0.99, K_C=75, R_floor=None,
+T_ATT, ETA_FIB, T_MAX = 5e-6, registry.ETA_FIB, 30e-9
+o = ObjectiveV6(dict(V_target=0.95, T_att_us=5.0, t_p_ps=120.0, T_w_max_ns=30.0, eta_fib=ETA_FIB, K_C=75, R_floor=None,
                      rule='pairs', gate='3sigma_field', leak=False, cavity='explicit', hidden_doubles=True,
                      dark_nojump=True))
 T_G = o.t_gate

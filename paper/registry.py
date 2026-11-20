@@ -1,5 +1,5 @@
-"""The paper's devices: designs A-F, each the best iterate of an L-BFGS run started from the hand-tuned cavity that is
-best at its target; those hand-tuned cavities (the uncut cavity with its first n periods removed); and the six designs
+"""The paper's devices: designs A-F, each the best iterate of an L-BFGS run started from a hand-tuned cavity (the uncut
+cavity with its first n periods removed); the hand-tuned baselines they are compared with; and the six designs
 of Supplement 1, Section S8 (A'-F', the same optimizations started from the uncut cavity). Every run's outputs are in
 data/runs/<run>/ (the objective-input dumps v5_it*.pt come from the release asset, scripts/fetch_data.py) and every
 device's checkpoint in designs/checkpoints/."""
@@ -22,13 +22,20 @@ DES = {'A': ('v7_handstart99_k12', 12, ('V', 0.99), '#bd8c0f', 'o'),
        'D': ('v7_handstart_r10k_k12', 12, ('R', 1e4), '#2a7d34', 'v'),
        'E': ('v7_handstart_r50k_k9', 9, ('R', 5e4), '#1a56b0', '^'),
        'F': ('v7_handstart_r100k_k7', 7, ('R', 1e5), '#a560d0', 'P')}
-X_SHIFT = {12: -4.5440, 9: -4.0640, 8: -3.9040, 7: -3.7440, 4: -3.2320}   # the runs' domain shift (campaign logs)
-HANDS = tuple(f'k{k}' for k in sorted({v[1] for v in DES.values()}, reverse=True))     # k12, k9, k8, k7
+X_SHIFT = {12: -4.5440, 9: -4.0640, 8: -3.9040, 7: -3.7440, 6: -3.5520, 4: -3.2320}   # the runs' domain shift (campaign logs)
+# the hand-tuned baseline of each design: the cut best at its target at the paper's eta_fib (hand/pairs.json). Each run
+# started from the cut best at the runs' eta_fib; the two differ only for F, whose start (n = 3) does not reach 1e5 /s at
+# ETA_FIB, while n = 2 does
+BASELINE = {'F': 6}
+HANDS = tuple(f'k{k}' for k in sorted({v[1] for v in DES.values()} | set(BASELINE.values()), reverse=True))  # k12..k6
 # the same targets started from the uncut cavity (Supplement S8): name: run (all cells 4-69 kept)
 UNCUT = {'A': 'v7_gds120_v99_mfs80_dftwq_32_15', 'B': 'v7_gds120_v97_mfs80_dftwq_32_15',
          'C': 'v7_gds120_v95_mfs80_dftwq_32_15', 'D': 'v7_gds120_r10k_mfs80_dftwq_32_15',
          'E': 'v7_gds120_r50k_mfs80_dftwq_32_15', 'F': 'v7_gds120_r100k_mfs80_dftwq_32_15'}
 UNCUT_SEED = 'v7_gds120_v95_mfs80_dftwq_32_15'          # its it0: the uncut cavity, re-pinned onto D2
+# the waveguide-to-fiber efficiency of the paper's figures of merit, and the one the runs used (their campaign logs and
+# the dumps' aux). At a fixed window every pair rate scales as eta_fib^2 and the visibility does not depend on it.
+ETA_FIB, RUN_ETA_FIB = 0.97, 0.99
 
 
 def tload(p):
@@ -40,7 +47,12 @@ def tload(p):
 
 
 def partner(name):
-    """The hand-tuned cut that design name started from ('k12', ...)."""
+    """The hand-tuned baseline of design name ('k12', ...)."""
+    return f'k{BASELINE.get(name, DES[name][1])}'
+
+
+def start(name):
+    """The hand-tuned cut that the run of design name started from."""
     return f'k{DES[name][1]}'
 
 

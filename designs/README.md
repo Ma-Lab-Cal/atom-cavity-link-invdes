@@ -13,18 +13,18 @@ Every device of the paper, written from the optimizer checkpoints by `scripts/ex
 Each design is the best (last accepted) iterate of its run. Each hand-tuned cavity and the uncut cavity is re-pinned
 onto the D2 line, that is, its lattice is rescaled to put the resonance at 384.23 THz.
 
-Scored by the paper's objective on their own thermal clouds (Table 1; the hand-tuned cavities that A–F start from in
-the same rows):
+Scored by the paper's objective on their own thermal clouds, at a waveguide-to-fiber efficiency of 0.97 (Table 1; the
+hand-tuned baselines of A–F in the same rows, which for F is `hand_n2`, not the `hand_n3` its run started from):
 
-| | n = 8 | A | n = 5 | B | n = 4 | C | D | E | n = 3 | F |
+| | n = 8 | A | n = 5 | B | n = 4 | C | D | E | n = 2 | F |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | target | V̄ ≥ 0.99 | V̄ ≥ 0.99 | V̄ ≥ 0.97 | V̄ ≥ 0.97 | V̄ ≥ 0.95 | V̄ ≥ 0.95 | 10<sup>4</sup> s<sup>−1</sup> | 5×10<sup>4</sup> s<sup>−1</sup> | 10<sup>5</sup> s<sup>−1</sup> | 10<sup>5</sup> s<sup>−1</sup> |
-| pair rate (10<sup>3</sup> s<sup>−1</sup>) or V̄ | 15.6 | **20.9** | 43.4 | **54.4** | 58.7 | **72.5** | **0.9937** | **0.9740** | 0.8152 | **0.8758** |
-| loaded Q | 1 572 | 1 215 | 5 340 | 3 928 | 8 274 | 6 294 | 662 | 3 431 | 12 927 | 15 682 |
-| β | 0.971 | 0.989 | 0.971 | 0.992 | 0.971 | 0.994 | 0.986 | 0.992 | 0.970 | 0.995 |
+| pair rate (10<sup>3</sup> s<sup>−1</sup>) or V̄ | 15.0 | **20.1** | 41.6 | **52.3** | 56.4 | **69.6** | **0.9936** | **0.9723** | 0.7815 | **0.8590** |
+| loaded Q | 1 572 | 1 215 | 5 340 | 3 928 | 8 274 | 6 294 | 662 | 3 431 | 20 331 | 15 682 |
+| β | 0.971 | 0.989 | 0.971 | 0.992 | 0.971 | 0.994 | 0.986 | 0.992 | 0.968 | 0.995 |
 
-For D and E the hand-tuned starts are `hand_n8` (V̄ = 0.9921 at 10<sup>4</sup> s<sup>−1</sup>) and `hand_n5`
-(V̄ = 0.9628 at 5×10<sup>4</sup> s<sup>−1</sup>). `paper/hs.json` holds every figure of merit of every device.
+For D and E the hand-tuned baselines are `hand_n8` (V̄ = 0.9920 at 10<sup>4</sup> s<sup>−1</sup>) and `hand_n5`
+(V̄ = 0.9600 at 5×10<sup>4</sup> s<sup>−1</sup>). `paper/hs.json` holds every figure of merit of every device.
 
 ## Files
 
