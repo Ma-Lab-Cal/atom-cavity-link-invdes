@@ -17,7 +17,9 @@ from style import INK, MM, data, label, save, setup
 
 BLUE = '#2a78d6'       # the cavity field and the fibres
 PURPLE, PULSE = '#5a3f8f', '#bba9d9'     # the pi pulse: text and arrows, and its fill in b
+GREEN, GATE = '#2f7d3a', '#dcefd9'       # the detectors in a and the window they are on in b
 T0 = -800             # b: start of the time axis (ps), so that 'pi pulse' fits left of the pulse
+SA = 6.0              # a: mm per um on both axes; the nanobeams are design A to scale
 
 
 def load():
@@ -61,27 +63,36 @@ cax = fig.add_axes([(xM + 3.0 + wM) / 183, 9.0 / H, 2.0 / 183, (3.5 + hD + hC) /
 axA.set_xlim(0, 183); axA.set_ylim(3.5, 35)
 
 
+LX, LW = np.array(LAY['x']), np.array(LAY['w_half_nm']) * 1e-3     # design A's beam edge (um from the trap)
+YB = 19.2 - SA * float(np.interp(0.0, LX, LW))      # a: beam axis, so that the beam's top edge at the atom is at 19.2
+
+
 def node(x0, flip=False, name='A'):
     s_ = -1 if flip else 1
     L = 62
     xs = (x0, x0 + s_ * L)
     lo, hi = min(xs), max(xs)
-    axA.add_patch(Rectangle((lo, 16), hi - lo, 3.2, fc='#c9ccd1', ec=INK, lw=0.5))
-    for i in range(22):
-        xc = x0 + s_ * (12 + i * 2.25)
-        r = 0.55 if 7 < i < 14 else 0.75
-        axA.add_patch(Ellipse((xc, 17.6), 2 * r, 3.2, fc='white', ec='none'))
     xa = x0 + s_ * 33
+    # design A (top view, to scale), its output waveguide towards the coupler: x < 0 of the design points inwards
+    X = xa - s_ * SA * LX
+    k = (X >= lo) & (X <= hi)
+    o = np.argsort(X[k]); Xk, Wk = X[k][o], SA * LW[k][o]
+    axA.add_patch(Polygon(np.r_[np.c_[Xk, YB + Wk], np.c_[Xk[::-1], YB - Wk[::-1]]], closed=True,
+                          fc='#c9ccd1', ec=INK, lw=0.5))
+    for xi, a_, b_ in zip(LAY['pos'], LAY['sx'], LAY['sy']):
+        xc_, a_ = xa - s_ * SA * xi, SA * a_ * 1e-3
+        if lo < xc_ - a_ / 2 and xc_ + a_ / 2 < hi:
+            axA.add_patch(Ellipse((xc_, YB), a_, SA * b_ * 1e-3, fc='white', ec='none'))
     # tweezer: converging beam from above, standing wave fringes, atom
     axA.add_patch(Polygon([(xa - 7.5, 35), (xa + 7.5, 35), (xa + 1.6, 19.2), (xa - 1.6, 19.2)], closed=True,
                           fc='#f6c8c4', ec='none', alpha=0.8))
     for k, yy in enumerate((21.4, 25.6, 29.8)):
         axA.plot([xa - 3.2 - 0.8 * k, xa + 3.2 + 0.8 * k], [yy, yy], color='#d4524c', lw=0.6, alpha=0.8)
     axA.add_patch(Circle((xa, 21.4), 0.95, fc='#c0392b', ec=INK, lw=0.4, zorder=5))
-    # cavity field envelope inside the slab
+    # cavity field envelope along the beam, its nodes ~310 nm apart as in the designs
     xx = np.linspace(x0 + s_ * 18, x0 + s_ * 50, 300)
     env = np.exp(-((xx - xa) / 9.0) ** 2)
-    axA.plot(xx, 17.6 + 2.6 * env * np.cos((xx - xa) * 2 * np.pi / 2.25 * 0.5), color=BLUE, lw=0.6, alpha=0.9)
+    axA.plot(xx, YB + 1.8 * env * np.cos((xx - xa) * np.pi / (SA * 0.31)), color=BLUE, lw=0.6, alpha=0.9)
     axA.text((lo + hi) / 2, 13.2, f'node {name}', ha='center', va='top', fontsize=6)
     # pi pulse
     axA.annotate('', xy=(xa - s_ * 1.4, 22.6), xytext=(xa - s_ * 8, 30),
@@ -95,29 +106,41 @@ def node(x0, flip=False, name='A'):
 
 FIB = BLUE
 eA = node(4, False, 'A'); eB = node(179, True, 'B')
-# fibres to the coupler
-yc = 10.5; xc = 91.5
-axA.plot([eA, eA + 4, xc - 9, xc - 4], [17.6, 17.6, yc + 2, yc + 1], color=FIB, lw=0.9)
-axA.plot([eB, eB - 4, xc + 9, xc + 4], [17.6, 17.6, yc + 2, yc + 1], color=FIB, lw=0.9)
-axA.add_patch(FancyBboxPatch((xc - 4, yc - 1.8), 8, 3.6, boxstyle='round,pad=0.2', fc='white', ec=INK, lw=0.6))
-axA.text(xc, yc, '50:50', ha='center', va='center', fontsize=5.5)
-for sgn, nm in ((-1, 'D1'), (1, 'D2')):
-    x0f, y0f, xd, yd = xc + sgn * 4, yc - 1, xc + sgn * 12, 6.2
-    axA.plot([x0f, xd], [y0f, yd], color=FIB, lw=0.9)
+
+
+def bezier(p0, p1, p2, p3, n=80):
+    t_ = np.linspace(0, 1, n)[:, None]
+    return ((1 - t_) ** 3 * np.array(p0) + 3 * (1 - t_) ** 2 * t_ * np.array(p1) + 3 * (1 - t_) * t_ ** 2 * np.array(p2)
+            + t_ ** 3 * np.array(p3))
+
+
+# fibres to a 2x2 fused-fibre coupler: the inputs from the nodes above, the outputs to the detectors below
+xc, yt, yb, g = 91.5, 12.0, 9.0, 0.32               # coupler centre, top and bottom of the fused section, half gap
+for sgn, e, nm in ((-1, eA, 'D1'), (1, eB, 'D2')):
+    xf = xc + sgn * g
+    pin = bezier((e, YB), (e - sgn * 4, YB - 6), (xf, yt + 3), (xf, yt))     # below the time axis of b
+    axA.plot(pin[:, 0], pin[:, 1], color=FIB, lw=0.9)
+    axA.plot([xf, xf], [yt, yb], color=FIB, lw=0.9)
+    xd, yd = xc + sgn * 9.5, 5.2
+    pout = bezier((xf, yb), (xf, yb - 2.2), (xd - sgn * 3.5, yd + 1.6), (xd, yd))
+    axA.plot(pout[:, 0], pout[:, 1], color=FIB, lw=0.9)
     # detector: flat face on the fibre end, facing the incoming fibre
-    phi = np.degrees(np.arctan2(yd - y0f, xd - x0f))
-    axA.add_patch(Wedge((xd, yd), 2.4, phi - 90, phi + 90, fc=INK, ec=INK))
-    axA.text(xd + sgn * 5.2, yd - 1.4, nm, ha='center', va='center', fontsize=6)
+    phi = np.degrees(np.arctan2(*(pout[-1] - pout[-4])[::-1]))
+    axA.add_patch(Wedge((xd, yd), 2.4, phi - 90, phi + 90, fc=GREEN, ec=GREEN))
+    axA.text(xd + sgn * 4.6, yd + 1.2, nm, ha='center', va='center', fontsize=6, color=GREEN)
+axA.add_patch(FancyBboxPatch((xc - g - 0.9, yb), 2 * (g + 0.9), yt - yb, boxstyle='round,pad=0.25', fc='none', ec=INK,
+                             lw=0.6))
+axA.text(xc + g + 1.9, 0.5 * (yt + yb), '50:50', ha='left', va='center', fontsize=5.5)
 label(axA, 'a', x=0.0, y=0.93)
 
 # ── b: one excitation of one atom (design A's cloud-mean C and linewidth): pulse, photon, detector gate ─────────────────
 t = np.array(TM['t_ps']); r = np.array(TM['rate']); r /= r.max(); tg = TM['gate_ps']
-axT.axvspan(T0, tg, color='#ecedef', lw=0, zorder=0)
+axT.axvspan(tg, 2000, color=GATE, lw=0, zorder=0)    # the detectors' window, in their colour
 axT.fill_between(t, 0, TM['pulse'], color=PULSE, lw=0, zorder=1)
 axT.fill_between(t[t <= tg], 0, r[t <= tg], color=INK, alpha=0.18, lw=0, zorder=2)
 axT.plot(t, r, color=INK, lw=0.9, zorder=3)
-axT.axvline(tg, color=INK, lw=0.6, zorder=4)
-det = axT.text(tg + 40, 1.12, 'detectors on', va='bottom', ha='left', fontsize=5.5)
+axT.axvline(tg, color=GREEN, lw=0.6, zorder=4)
+axT.text(tg + 40, 1.12, 'detectors on', va='bottom', ha='left', fontsize=5.5, color=GREEN)
 axT.text(-110, 0.55, 'π pulse', ha='right', va='center', color=PURPLE, fontsize=5.5)
 axT.text(900, 0.55, 'photon', ha='left', va='center', color=INK, fontsize=5.5)
 axT.set_xlim(T0, 2000); axT.set_ylim(0, 1.08); axT.set_yticks([])
@@ -125,10 +148,6 @@ axT.set_xticks([0, 1000, 2000]); axT.set_xticklabels(['0', '1', '2'])
 axT.set_xlabel('time after the pulse peak (ns)', labelpad=0.5, fontsize=6)
 axT.tick_params(labelsize=5.5)
 label(axT, 'b', x=-0.12, y=1.0)
-fig.canvas.draw()                        # an arrow to the right of 'detectors on', at the height of its text
-bb = det.get_window_extent().transformed(axT.transData.inverted())
-axT.annotate('', xy=(1960, 0.5 * (bb.y0 + bb.y1)), xytext=(bb.x1 + 60, 0.5 * (bb.y0 + bb.y1)), annotation_clip=False,
-             arrowprops=dict(arrowstyle='-|>', lw=0.6, color=INK, mutation_scale=6, shrinkA=0, shrinkB=0))
 
 # atoms drawn from the objective's thermal cloud, the same ones in c and d
 rng = np.random.default_rng(1)
@@ -145,8 +164,12 @@ zm = 2 * zmid - z[::-1]; zem = 2 * zmid - F['ze_um'][::-1]
 zz = np.concatenate([zm, z]); EE = np.concatenate([E[:, ::-1], E], axis=1)
 ze = np.concatenate([zem, F['ze_um']]); PP = np.concatenate([ep[:, ::-1], ep], axis=1)
 im = axC.pcolormesh(x, zz, EE.T, norm=norm, cmap='magma', shading='gouraud', rasterized=True)
-axC.contourf(F['xe_um'], ze, PP.T, levels=[(1 + PP.max()) / 2, PP.max() + 1], colors=['#bfc3c9'], alpha=0.92)
-axC.contour(F['xe_um'], ze, PP.T, levels=[(1 + PP.max()) / 2], colors=['white'], linewidths=0.4)
+# the slab from design A's geometry: at y = 0 the holes cut it into blocks with vertical walls; the top surface is z = 0,
+# the mid-plane zmid
+hx = sorted((xi - 0.5e-3 * a_, xi + 0.5e-3 * a_) for xi, a_ in zip(LAY['pos'], LAY['sx']))
+for (_, l), (r_, _) in zip([(None, LX[0])] + hx, hx + [(LX[-1], None)]):
+    if r_ > XL[0] and l < XL[1]:
+        axC.add_patch(Rectangle((l, 2 * zmid), r_ - l, -2 * zmid, fc='#bfc3c9', ec='white', lw=0.4, alpha=0.92))
 tx, ty, tz = F['tw_x_um'], F['tw_y_um'], F['tw_z_um']
 U, depth = F['U_xz_uK'], float(F['depth_uK'])
 cloud_contours(axC, tx, tz, U, (-0.8, 0.8, 0.05, 0.38))          # the trap between the surface node and the next one

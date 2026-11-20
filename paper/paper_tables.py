@@ -195,15 +195,16 @@ emit(f"% BK at the designs' targets: (1+V)/2 - F {min(t['half_1pV'] - t['F_at_ke
      f"{max(t['half_1pV'] - t['F_at_kept'] for _, t in tg):.2e}; false heralds "
      f"{min(t['F_at_kept_noleak'] - t['F_at_kept'] for _, t in tg):.2e}-{max(t['F_at_kept_noleak'] - t['F_at_kept'] for _, t in tg):.2e}")
 if FAB:
+    LC = 299792.458                                  # c in nm THz: the resonance wavelength is LC / f
     for n in NAMES:
         c = FAB.get(n, {})
         if all(b in c for b in ('-2', '0', '2')):
             if D[n]['kind'] == 'V':
                 v = [c[b]['R_at'][TKEY[n]]['R_k'] for b in ('-2', '0', '2')]
                 emit(f"% etch {n}: R " + '/'.join(f'{x:.2f}' for x in v) + f"  max change {100 * max(abs(x / v[1] - 1) for x in v):.1f} %"
-                     f"  f_res shift " + '/'.join(f"{c[b]['f_res_THz'] - c['0']['f_res_THz']:+.2f}" for b in ('-2', '2')) + ' THz')
+                     f"  resonance shift " + '/'.join(f"{LC / c[b]['f_res_THz'] - LC / c['0']['f_res_THz']:+.2f}" for b in ('-2', '2')) + ' nm')
             else:
                 v = [c[b]['V_at'][TKEY[n]]['V'] for b in ('-2', '0', '2')]
                 emit(f"% etch {n}: V " + '/'.join(f'{x:.5f}' for x in v) + f"  max change {max(abs(x - v[1]) for x in v):.4f}"
-                     f"  f_res shift " + '/'.join(f"{c[b]['f_res_THz'] - c['0']['f_res_THz']:+.2f}" for b in ('-2', '2')) + ' THz')
+                     f"  resonance shift " + '/'.join(f"{LC / c[b]['f_res_THz'] - LC / c['0']['f_res_THz']:+.2f}" for b in ('-2', '2')) + ' nm')
 (HERE / 'out' / 'tables.tex').write_text('\n'.join(lines) + '\n')
