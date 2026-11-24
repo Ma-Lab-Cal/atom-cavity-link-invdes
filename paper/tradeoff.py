@@ -43,7 +43,7 @@ def bias(ax, n, key, val, off):
 
 def bias_axis(ax):
     ax.set_xticks(bs); ax.set_xlim(-2.5, 2.5)
-    ax.set_xlabel('edge bias $b$ (nm), after re-tuning')
+    ax.set_xlabel('edge bias $b$ (nm), after thermal tuning')
 
 
 fig, axa, axb = frame()
