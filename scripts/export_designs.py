@@ -24,7 +24,7 @@ DES = ROOT / 'designs'
 FEEDER_UM, BACK_UM, STEP_UM = 1.5, 0.5, 0.005
 # the domain shift of each first kept cell (the runs' campaign logs: x_shift)
 X_SHIFT = {4: -3.2320, 5: -3.3920, 6: -3.5520, 7: -3.7440, 8: -3.9040, 9: -4.0640, 10: -4.2240, 11: -4.3840,
-           12: -4.5440}
+           12: -4.5440, 13: -4.7040, 14: -4.8640, 15: -5.0240}
 _V = lambda v: dict(kind='visibility threshold', value=v)
 _R = lambda r: dict(kind='pair rate (s^-1)', value=r)
 # name: (first kept cell, run (Modal job), iteration, start, target, description)
@@ -38,7 +38,7 @@ DESIGNS = {
     **{f'hand_n{n}': (n + 4, f'v7_hand_k{n + 4}', 0, 'uncut', None,
                       f'hand-tuned cavity: the uncut cavity with its first {n} mirror period{"s" if n > 1 else ""} '
                       f'on the waveguide side removed (cells {n + 4}-69 kept), re-pinned onto D2')
-       for n in range(1, 9)},
+       for n in range(1, 12)},
     'uncut': (4, 'v7_gds120_v95_mfs80_dftwq_32_15', 0, None, None,
               'the uncut conventional cavity (66 periods, cells 4-69), re-pinned onto D2 on the 32/15-nm mesh'),
     **{f'{n}_from_uncut': (4, f'v7_gds120_{tag}_mfs80_dftwq_32_15', it, 'uncut', t,

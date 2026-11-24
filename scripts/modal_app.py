@@ -12,11 +12,15 @@ separated by ';', the jobs of a batch in parallel). Rerunning a job resumes it f
 Jobs (each takes one B200; ATOMCAVITY_GPU=H200,B200 gives a fallback list):
     v7_portmode_32_15_wq[_b2, _b-2]     the forward feeder mode of the 32/15-nm mesh (unbiased, +-2 nm edge bias)
     v7_dftseed_wq_32_15                 the uncut cavity scored once: the kappa unit scale (KAPPA_SCALE below)
-    v7_hand_k<k>, k = 5..12             the hand-tuned cavities (n = k - 4 periods removed), scored once
+    v7_hand_k<k>, k = 5..15             the hand-tuned cavities (n = k - 4 periods removed), scored once
     v7_handstart*                       the optimizations of designs A-F from their hand-tuned cavities
     v7_gds120_*_mfs80_dftwq_32_15       the same targets optimized from the uncut cavity (Supplement S8)
     v7_paper_hs<d>[_b2, _b-2]           designs A-F evaluated once (fields for Fig. 1) and at +-2 nm edge bias
     v7_paper_hand_k<k>_b2, _b-2         the hand-tuned cavities of the paper at +-2 nm edge bias
+    v7_lowdim99_k12                     the V >= 0.99 target from the n = 8 cut with six global parameters only
+                                        (--lowdim: scale, hole size, ellipticity, taper depth, beam width, first hole)
+    v7_dis_<d>_s<seed>                  design d (A-F) or hand-tuned cut d (k<k>) with 1-nm rms random disorder of every
+                                        hole centre and semi-axis (seed 1..), evaluated once at its own resonance
 
 Each optimization is the last launch logged in data/runs/<job>/commands.txt; some runs were resumed with flags that
 changed on the way (see data/README.md), so a rerun from scratch follows the same method but not necessarily the same
@@ -125,7 +129,7 @@ JOBS = {
     **{f'v7_hand_k{k}': ['--campaign', f'V7_HAND_K{k}', '--init', f'{DES}/uncut.json', '--keep_cells', f'{k}-69',
                          '--V_target', '0.99', '--dump_fields', '--port_mode', PM['']] + EVAL + SEED_DOMAIN + M32 + V7
        + ['--antinode_x', '-0.288']
-       for k in range(5, 13)},
+       for k in range(5, 16)},
     # designs A-F, each from the hand-tuned cavity best at its target
     **{run: ['--campaign', run.upper()] + TGT[t] + ['--init', f'{DES}/hand_n{n}.json', '--keep_cells', f'{k}-69']
        + HANDSTART + (['--rd_band_frac', '0.005'] if d != 'C' else []) + M32 + V7
@@ -143,7 +147,21 @@ JOBS = {
     **{f'v7_paper_hand_k{k}_b{b}': ['--campaign', f'V7_PAPER_HAND_K{k}_B{b}', '--init', f'{DES}/hand_n{k - 4}.json',
                                     '--keep_cells', f'{k}-69'] + BIAS[b] + TGT[t] + EVAL + NO_REPIN + SEED_DOMAIN + M32
        + V7 + BAND
-       for k, t in ((12, 'V99'), (9, 'V97'), (8, 'V95'), (7, 'R100k'), (6, 'R100k')) for b in ('2', '-2')},
+       for k, t in ((12, 'V99'), (9, 'V97'), (8, 'V95'), (7, 'R100k'), (6, 'R100k'), (13, 'R10k'), (14, 'R10k'))
+       for b in ('2', '-2')},
+    # the share of A's gain that six global parameters reach under the same objective, from A's hand-tuned start
+    'v7_lowdim99_k12': ['--campaign', 'V7_LOWDIM99_K12'] + TGT['V99'] + ['--init', f'{DES}/hand_n8.json',
+                                                                          '--keep_cells', '12-69', '--lowdim']
+    + HANDSTART + ['--rd_band_frac', '0.005'] + M32 + V7,
+    # random disorder of the holes (1 nm rms in every centre and semi-axis), designs and their hand-tuned baselines
+    **{f'v7_dis_{d}_s{sd}': ['--campaign', f'V7_DIS_{d}_S{sd}', '--init', f'{DES}/{d}.json', '--keep_cells', f'{k}-69',
+                             '--atom_cx', cx, '--port_mode', PM[''], '--disorder_nm', '1', '--disorder_seed', str(sd)]
+       + TGT[t] + EVAL + NO_REPIN + SEED_DOMAIN + M32 + V7 + BAND
+       for d, (run, k, t, cx, n) in HS.items() for sd in range(1, 9)},
+    **{f'v7_dis_k{k}_s{sd}': ['--campaign', f'V7_DIS_K{k}_S{sd}', '--init', f'{DES}/hand_n{k - 4}.json', '--keep_cells',
+                              f'{k}-69', '--port_mode', PM[''], '--disorder_nm', '1', '--disorder_seed', str(sd)]
+       + TGT[t] + EVAL + NO_REPIN + SEED_DOMAIN + M32 + V7 + BAND
+       for k, t in ((12, 'V99'), (9, 'V97'), (8, 'V95'), (6, 'R100k'), (13, 'R10k')) for sd in range(1, 9)},
 }
 
 LOCK_STALE_S = 1800                    # a run whose heartbeat is older than this is dead

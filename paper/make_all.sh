@@ -9,7 +9,8 @@ PY=${PYTHON:-python}
 run() { echo "### $1"; (cd "$(dirname "$1")" && "$PY" "$(basename "$1")"); }
 if [ "$1" != "--figures" ]; then
     for s in traces.py hs.py fab_hs.py rule/rule.py rule/fig5_data.py rule/fixed_rate_scale.py rule/cstar_ladder.py \
-             hand/pairs.py bk_check.py polarization/pol.py; do run $s; done
+             hand/pairs.py bk_check.py polarization/pol.py sensitivity/sens.py sensitivity/disorder.py \
+             sensitivity/lowdim.py; do run $s; done
 fi
 for s in fig1.py designs.py tradeoff.py seedstart.py rule/fig5.py; do run $s; done
 echo "### paper_tables.py"; "$PY" paper_tables.py > /dev/null

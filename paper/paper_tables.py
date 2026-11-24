@@ -5,12 +5,14 @@ Main text: Table 1 (each design beside its baseline). Supplement: Table S1 (the 
 (Barrett-Kok), S3 (1-degree tilt); also the C* ladder behind Table S1's C* column and the rows of the whole cut family,
 which are not tables of the paper (Table S4 is printed by seedstart.py). Reads hs.json, rule/rule.json,
 rule/fixed_rate_scale.json, rule/fig5.json, rule/cstar_ladder.json, bk_check.json, hand/pairs.json and
-polarization/pol.json (run their scripts first; fab_hs.json for the etch-bias numbers).
+polarization/pol.json (run their scripts first; fab_hs.json for the etch-bias numbers, sensitivity/sens.json and
+sensitivity/dis.json for Table S5).
 
     python paper_tables.py
 """
 import json
 import math
+import statistics
 from pathlib import Path
 
 from registry import DES, partner
@@ -207,4 +209,75 @@ if FAB:
                 v = [c[b]['V_at'][TKEY[n]]['V'] for b in ('-2', '0', '2')]
                 emit(f"% etch {n}: V " + '/'.join(f'{x:.5f}' for x in v) + f"  max change {max(abs(x - v[1]) for x in v):.4f}"
                      f"  resonance shift " + '/'.join(f"{LC / c[b]['f_res_THz'] - LC / c['0']['f_res_THz']:+.2f}" for b in ('-2', '2')) + ' nm')
+# ── Table S5 (sensitivity) ───────────────────────────────────────────────────────────────────────────────────────────
+SENS = J('sensitivity/sens.json') if (HERE / 'sensitivity' / 'sens.json').exists() else {}
+DIS = J('sensitivity/dis.json') if (HERE / 'sensitivity' / 'dis.json').exists() else {}
+if SENS:
+    SK = {n: f"{D[n]['kind']}{D[n]['target']:g}" for n in NAMES}
+    worse = lambda vs: min((v if v is not None else -1.0) for v in vs)
+    fmt = lambda kind, v: (f'{v:.1f}' if v else '0') if kind == 'V' else (f'{v:.4f}' if v is not None and v > 0 else '--')
+
+    def s5_row(dev, n):
+        kind, k, r = D[n]['kind'], SK[n], SENS[dev]
+        c = [r['nominal'][k]] + [r['T'][T][k] for T in ('15', '50', '200')]
+        c += [worse([s[k] for s in r['offset'][o]]) for o in ('50,0', '0,50')]
+        c += [r['loss'][q][k] for q in ('100000', '30000', '10000')]
+        cells = [fmt(kind, v) for v in c]
+        if dev in DIS:
+            s = list(DIS[dev]['seeds'].values())
+            v = [x[k] for x in s if x[k]]                    # V at the rate: None where the target is not reached
+            m, sd = (statistics.mean(v), statistics.stdev(v) if len(v) > 1 else 0.0) if v else (None, None)
+            cell = '--' if m is None else f'{m:.1f}$\\pm${sd:.1f}' if kind == 'V' else f'{m:.4f}$\\pm${sd:.4f}'
+            cells.append(cell + (f'$^{{b}}$' if v and len(v) < len(s) else ''))   # mean of the realizations reaching it
+        else:
+            cells.append('')                     # not simulated with disorder
+        return f"{hn(n) if dev != n else n} & " + ' & '.join(cells) + r' \\'
+
+    emit('\n% ---- Table S5 (sensitivity) rows (hand row above each design) ----')
+    for n in NAMES:
+        for dev in (partner(n), n):
+            emit(s5_row(dev, n))
+    # numbers quoted in Section S9
+    cuts = [c for c in SENS if c.startswith('k')]
+    emit('% S9: the best cut at each temperature or intrinsic Q, and the design against it')
+    for n in NAMES:
+        kind, k = D[n]['kind'], SK[n]
+        gain = (lambda d, b: d / b - 1) if kind == 'V' else (lambda d, b: 1 - (1 - d) / (1 - b))
+        out = []
+        for lab, get in [(f'T{T}', lambda x, T=T: x['T'][T][k]) for T in ('15', '50', '100', '200')] + \
+                        [(f'Qi{q}', lambda x, q=q: x['loss'][q][k]) for q in ('100000', '30000', '10000')]:
+            vals = {c: get(SENS[c]) for c in cuts if get(SENS[c])}
+            dv = get(SENS[n])
+            out.append(f"{lab} {(b := max(vals, key=vals.get))} {100 * gain(dv, vals[b]):+.1f}%" if vals and dv
+                       else f"{lab} --")
+        emit(f"% {n}: " + ', '.join(out))
+    for n in tuple(NAMES) + tuple(sorted(cuts, key=lambda c: int(c[1:]))):
+        a = SENS[n]['axes']
+        emit(f"% axes {n}: full {a['xyz']:.3f} x {a['x']:.3f} y {a['y']:.3f} z {a['z']:.3f} xz {a['xz']:.3f} "
+             f"decay {a['decay_nm']:.1f} nm; sigma_r T15/T200 {SENS[n]['T']['15']['sigma_r']:.3f}/"
+             f"{SENS[n]['T']['200']['sigma_r']:.3f}")
+    rel = []
+    for n, r in SENS.items():
+        for k in ('V0.99', 'V0.97', 'V0.95', 'R10000', 'R50000', 'R100000'):
+            v = [s[k] for s in r['seeds'].values()]
+            if r['nominal'][k] and all(v):
+                m, sd = statistics.mean(v), statistics.stdev(v)
+                rel.append((sd / m if k[0] == 'V' else sd / (1 - m),
+                            abs(r['K150'][k] / r['nominal'][k] - 1) if k[0] == 'V'
+                            else abs((1 - r['K150'][k]) / (1 - r['nominal'][k]) - 1)))
+    emit(f"% sampling: Sobol seeds rel sd max {100 * max(a for a, _ in rel):.2f}% (R or 1-V); K_C 150 max change "
+         f"{100 * max(b for _, b in rel):.2f}%")
+    # disorder: the change of R or 1 - V at each design's target per realization, and the largest resonance shift
+    for n in NAMES:
+        kind, k = D[n]['kind'], SK[n]
+        for dev in (n, partner(n)):
+            if dev not in DIS:
+                continue
+            nom, s = DIS[dev]['nominal'][k], list(DIS[dev]['seeds'].values())
+            ch = ['--' if not x[k] else f"{100 * (x[k] / nom - 1 if kind == 'V' else (1 - x[k]) / (1 - nom) - 1):+.2f}%"
+                  for x in s]
+            f0 = FAB.get(dev, {}).get('0', {}).get('f_res_THz')
+            dl = max(abs(299792.458 / x['f_res_THz'] - 299792.458 / f0) for x in s) if f0 else None
+            emit(f"% disorder {n} ({dev}): {'R' if kind == 'V' else '1-V'} " + '/'.join(ch)
+                 + (f"  max resonance shift {dl:.3f} nm" if dl is not None else ''))
 (HERE / 'out' / 'tables.tex').write_text('\n'.join(lines) + '\n')

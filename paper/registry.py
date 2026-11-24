@@ -22,12 +22,13 @@ DES = {'A': ('v7_handstart99_k12', 12, ('V', 0.99), '#bd8c0f', 'o'),
        'D': ('v7_handstart_r10k_k12', 12, ('R', 1e4), '#2a7d34', 'v'),
        'E': ('v7_handstart_r50k_k9', 9, ('R', 5e4), '#1a56b0', '^'),
        'F': ('v7_handstart_r100k_k7', 7, ('R', 1e5), '#a560d0', 'P')}
-X_SHIFT = {12: -4.5440, 9: -4.0640, 8: -3.9040, 7: -3.7440, 6: -3.5520, 4: -3.2320}   # the runs' domain shift (campaign logs)
-# the hand-tuned baseline of each design: the cut best at its target at the paper's eta_fib (hand/pairs.json). Each run
-# started from the cut best at the runs' eta_fib; the two differ only for F, whose start (n = 3) does not reach 1e5 /s at
-# ETA_FIB, while n = 2 does
-BASELINE = {'F': 6}
-HANDS = tuple(f'k{k}' for k in sorted({v[1] for v in DES.values()} | set(BASELINE.values()), reverse=True))  # k12..k6
+X_SHIFT = {13: -4.7040, 12: -4.5440, 9: -4.0640, 8: -3.9040, 7: -3.7440, 6: -3.5520, 4: -3.2320}   # domain shift (logs)
+# the hand-tuned baseline of each design: the cut best at its target at the paper's eta_fib among n = 1..11
+# (hand/pairs.json). The two differ from the runs' starts for D, whose start n = 8 is best at A's target while n = 9 is
+# best at 1e4 /s, and for F, whose start n = 3 has the cooperativity closest to F's but does not reach 1e5 /s at ETA_FIB,
+# while n = 2 does
+BASELINE = {'D': 13, 'F': 6}
+HANDS = tuple(f'k{k}' for k in sorted({v[1] for v in DES.values()} | set(BASELINE.values()), reverse=True))  # k13..k6
 # the same targets started from the uncut cavity (Supplement S8): name: run (all cells 4-69 kept)
 UNCUT = {'A': 'v7_gds120_v99_mfs80_dftwq_32_15', 'B': 'v7_gds120_v97_mfs80_dftwq_32_15',
          'C': 'v7_gds120_v95_mfs80_dftwq_32_15', 'D': 'v7_gds120_r10k_mfs80_dftwq_32_15',

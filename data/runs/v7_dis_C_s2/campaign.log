@@ -1,0 +1,27 @@
+
+===== CAMPAIGN V7_DIS_C_S2  R = R_pair(T_w*), T_w* = largest window with Vbar >= 0.95  2026-11-23 12:29  iters=1 phases=[2, 60, 18] nt=150000 ckpt_nt=800000 mesh dx=0.032 dz=0.015  T_att=5.0us  t_p=120.0ps  T_w_max=30.0ns  trap: T=100.0uK z0=204.0nm f=(149.96,200.93,600.84)kHz -> sigma=(103.8,77.5,26.0)nm  box +-600/350/150nm  Sy=3.0080 Sz=2.7900um  objective=v6 rule=pairs gate=3sigma_field hf_leak=False hidden_doubles=True dark_nojump=True =====
+[fab] disorder 1 nm rms in every hole centre and semi-axis (seed 2): rms dx 0.98 dsx 1.92 dsy 1.79 nm (full axes)
+DEVICE: 62 holes kept (cells 8-69), dropped [4, 5, 6, 7, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85]; holes span -5.618..+14.488 um (20.11 um, seed frame)  feeder 1.5 um  back 0.5 um  Sx=22.752 um  x_shift=-3.9040 um (every x below is in the SHIFTED frame: seed x = x - x_shift)
+[fdtdx] solver built in 15.4s  grid=(711, 47, 93) curl_order=2 nt=75758 dt=4.1286e-17s (reference nt=150000)
+[tweezer] 107x105x260 (2.92 M cells) nt=18000 dz=0.01 um
+[fab] minimum feature 80 nm: hole axes, gaps between holes and hole-to-edge rails (penalty thresholds; default 120 nm)
+tweezer intensity scale anchored on seed
+[tweezer] calibrated: alpha=15.85 uK per unit |E|^2
+[dft] forward feeder mode /opt/atomcavity/port_modes/v7_portmode_32_15_wq.pt (3af03933e326): P_m 6.0312e-05 6.0327e-05 6.0341e-05 6.0356e-05 6.0371e-05, E-only factor 0.010301511148035146
+objective params: V_target=0.95 T_att_us=5.0 t_p_ps=120.0 T_w_max_ns=30.0 eta_fib=0.99 K_C=75 lnC_lo=-5.875 lnC_hi=4.875 n_scan=192 n_bisect=60 R_floor=None rule=pairs gate=3sigma_field leak=False cavity=explicit hidden_doubles=True dark_nojump=True
+grid 711x47x93  Sx=22.75  atom_cx0=-4.224um  cz=0.279um  box 38x12x21  optimizable hole cells 82/86
+[lbfgs] 265 active components, 20 curvature pairs, trust radius 1 Adam steps (max 64; converged below 0.02)
+[P0] re-pin seed onto D2 + fallback kappa-scale calibration ...
+[ringdown/fdtdx] p0_0: nt=60606 (ref 120000) ok=True f_res=384.2201649038079 Q=6094.768186821233 beta=0.9908172099994511 (port=mode x gamma0 1.1847, gamma=1.1850, mode-overlap beta=0.8363443994255516, raw-flux beta=1.0085) gate=0.15 beta_gate=0.25 U_ripple=0.0063 36.1s
+  [P0.0] f_res=1.28162  det=-10 GHz  Q=6095  beta=0.9908172099994511
+[fdtdx] solver built in 1.8s  grid=(711, 47, 93) curl_order=2 nt=75758 dt=4.1286e-17s (reference nt=150000)
+[ringdown/fdtdx] p0_calib: nt=404042 (ref 800000) ok=True f_res=384.2201716245782 Q=6087.7453516064215 beta=0.9874363006814809 (port=mode x gamma0 1.1847, gamma=1.1850, mode-overlap beta=0.8334905889098344, raw-flux beta=0.9899) gate=0.40 beta_gate=0.25 U_ripple=0.0030 169.4s
+[P0] seed physics: kappa_tot=63.11 GHz  beta=0.987 (dft 0.98942, port flux 0.98988, E-only overlap 0.98948)  Q=6088  C_c=8.597  R=  71.82k/s  T_w*=  6.515ns  kept=0.734  V_ceil=0.9816  V_inf=0.8710  <eta>=0.744  <e2>=0.00%  <q>=0.722%  <1-s>=0.105%  <C>=5.53
+[P0] fallback scales  s_wg=1.0186e-14  s_kappa=1.0186e-14
+[dft] beta = forward guided power on the port mode (3af03933e326) / box flux, kappa = box flux / energy x 1.018568e-14 (--kappa_scale)
+[plateau] window=5 tol=0.20% from it24; 0 earlier iterations on disk
+[ringdown/fdtdx] it0: nt=404042 (ref 800000) ok=True f_res=384.2201716253263 Q=6087.747458692057 beta=0.9874364997880233 (port=mode x gamma0 1.1847, gamma=1.1850, mode-overlap beta=0.8334907569747811, raw-flux beta=0.9899) gate=0.40 beta_gate=0.25 U_ripple=0.0030 172.6s
+    [lbfgs] it0 is the first feasible iterate; plateau test from it24
+[  0|lbfgs ] R=  71.82k/s  T_w*=  6.515ns  kept=0.734  V_ceil=0.9816  V_inf=0.8710  <eta>=0.744  <e2>=0.00%  <q>=0.722%  <1-s>=0.105%  <C>=5.53  Cmax=32.3  <tau>=0.00ns  beta=0.989(dft; rd 0.987, port flux 0.9899)  Q=6154(rd 6088)  g=0.902GHz  C_c=8.60  4g/k=0.058  ktot=62.4  det=-10GHz  D2det=-10GHz  antinode_x=-4.240um  tw_sig=[121.2, 114.6, 25.3]nm tw_z=199nm tw_U0=1628uK  boltz_sig=[137.2, 129.6, 31.5]nm boltz_z=188.7nm boltz_x=-4226.9nm ess=20033  L_fab=0.009  loss=-4.2647  feas  START |dz|=0 radius=1 pairs=0  432s  gpu_peak=44.9GiB torch_peak=2.4GiB
+    *** new best R=71.82k/s (T_w*=6.515ns, kept=0.734) @ iter 0 ***
+===== DONE  best R=71.82k/s @ iter 0 =====

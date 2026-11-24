@@ -88,6 +88,7 @@ class CavityGeometry:
         self.xf = torch.tensor(xf, dtype=dtype, device=device)
         self.sigma_fine = FINE_SIGMA_FRAC * (2.0 * self.half_span_um) / max(self.n_fine - 1, 1)
         self._Rtab = torch.ones(len(keep), N_TABLE, dtype=dtype, device=device)    # exact ellipses
+        self.jitter = None     # fabrication disorder: per-hole offsets of the centres and axes (set_jitter)
 
     # ── theta ────────────────────────────────────────────────────────────────────────────────────────────────────
     def init_theta(self, requires_grad: bool = True) -> dict:
@@ -142,7 +143,8 @@ class CavityGeometry:
         """Rasterizer input: hole centres and axes, the radius table (exact ellipses) and w(x) on xg."""
         phys = self.to_physical(theta)
         pos = self.positions(phys['a'])
-        return {'positions': pos, 'a': phys['a'], 'sx': phys['sx'], 'sy': phys['sy'], 'radius_table': self._Rtab,
+        pos, sx, sy = self._jittered(pos, phys['sx'], phys['sy'])
+        return {'positions': pos, 'a': phys['a'], 'sx': sx, 'sy': sy, 'radius_table': self._Rtab,
                 'w_half_x': self.width_profile(phys['w'], pos.detach(), xg, phys.get('wf'))}
 
     def fab_layout(self, theta: dict):
@@ -150,8 +152,26 @@ class CavityGeometry:
         knots only, as in the optimization runs."""
         phys = self.to_physical(theta)
         pos = self.positions(phys['a'])
-        layout = {'a': phys['a'], 'sx': phys['sx'], 'sy': phys['sy'], 'w': phys['w'], 'positions': pos}
+        pos, sx, sy = self._jittered(pos, phys['sx'], phys['sy'])
+        layout = {'a': phys['a'], 'sx': sx, 'sy': sy, 'w': phys['w'], 'positions': pos}
         return layout, (lambda xg: self.width_profile(phys['w'], pos.detach(), xg))
+
+    # ── fabrication disorder ─────────────────────────────────────────────────────────────────────────────────────
+    def set_jitter(self, sigma_um: float, seed: int) -> dict:
+        """Independent normal errors of rms sigma_um in each kept hole's centre and in each of its semi-axes (fixed
+        for the run; the full axes change by twice the semi-axis error). Returns the offsets (um)."""
+        rng = np.random.default_rng(int(seed))
+        n = len(self.keep)
+        d = {'dx': rng.normal(0.0, sigma_um, n), 'dsx': 2.0 * rng.normal(0.0, sigma_um, n),
+             'dsy': 2.0 * rng.normal(0.0, sigma_um, n)}
+        self.jitter = {k: torch.tensor(v, dtype=self.dtype, device=self.device) for k, v in d.items()}
+        return d
+
+    def _jittered(self, pos, sx, sy):
+        if self.jitter is None:
+            return pos, sx, sy
+        j = self.jitter
+        return pos + j['dx'].to(pos), sx + j['dsx'].to(sx), sy + j['dsy'].to(sy)
 
     # ── utilities ────────────────────────────────────────────────────────────────────────────────────────────────
     def conformal_rescale_(self, theta: dict, s: float) -> None:
@@ -172,8 +192,8 @@ class CavityGeometry:
         """Kept holes as polygons (used to build the structure the output-port mode solve sees)."""
         with torch.no_grad():
             phys = self.to_physical(theta)
-            pos = self.positions(phys['a']).cpu().numpy()
-            sx, sy = phys['sx'].cpu().numpy(), phys['sy'].cpu().numpy()
+            pos, sx, sy = self._jittered(self.positions(phys['a']), phys['sx'], phys['sy'])
+            pos, sx, sy = pos.cpu().numpy(), sx.cpu().numpy(), sy.cpu().numpy()
         th = np.linspace(0, 2 * np.pi, nv, endpoint=False)
         return [np.column_stack([pos[i] + 0.5 * sx[i] * np.cos(th), 0.5 * sy[i] * np.sin(th)])
                 for i in range(len(pos))]

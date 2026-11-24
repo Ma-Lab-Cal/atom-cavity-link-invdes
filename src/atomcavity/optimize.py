@@ -216,6 +216,9 @@ def build_parser():
                         'V .95 run that still gained 0.13 %% per step at rho ~0.9)')
     g.add_argument('--lbfgs_delta_min', type=float, default=0.02,
                    help='lbfgs: converged once no step this long or longer lowers the loss')
+    g.add_argument('--lowdim', action='store_true',
+                   help='lbfgs: search six global, conventional parameters about the start instead of every cell '
+                        '(lowdim.py: conformal scale, hole size, ellipticity, taper depth, beam width, first hole)')
     g.add_argument('--lbfgs_reopen', type=str, default='', metavar='TAG',
                    help='lbfgs: once per TAG, a resumed search scores its accepted point again, reopens with the radius '
                         'at least --lbfgs_delta0 and restarts the plateau test there (for a spurious stop or a radius '
@@ -282,6 +285,10 @@ def build_parser():
     g.add_argument('--fine_span', type=float, default=1.0)
     g.add_argument('--antinode_x', type=float, default=None,
                    help='starting trap x, seed frame, um (default -0.288, the seed\'s antinode)')
+    g.add_argument('--disorder_nm', type=float, default=0.0,
+                   help='random fabrication disorder: independent normal errors of this rms in every kept hole centre '
+                        'and semi-axis (geometry.set_jitter), fixed by --disorder_seed')
+    g.add_argument('--disorder_seed', type=int, default=0)
     g.add_argument('--edge_bias_nm', type=float, default=0.0,
                    help='fabrication edge bias on every rasterization (> 0: over-etch); the tweezer scale stays '
                         'anchored on the unbiased design')
@@ -485,6 +492,14 @@ def main(argv=None):
     antinode_x = float(args.antinode_x) + x_shift
     par = CavityGeometry(dev, dt, keep=keep, x_shift_um=x_shift, antinode_x_um=args.antinode_x,
                          n_fine=args.n_fine, half_span_um=args.fine_span)
+    if args.disorder_nm:
+        jit = par.set_jitter(args.disorder_nm * 1e-3, args.disorder_seed)
+        with open(os.path.join(OUT, 'disorder.json'), 'w') as fh:
+            json.dump({'sigma_nm': args.disorder_nm, 'seed': args.disorder_seed, 'cells': par.keep,
+                       **{k: (1e3 * v).tolist() for k, v in jit.items()}}, fh)
+        log(f'[fab] disorder {args.disorder_nm:g} nm rms in every hole centre and semi-axis (seed '
+            f'{args.disorder_seed}): rms dx {1e3 * jit["dx"].std():.2f} dsx {1e3 * jit["dsx"].std():.2f} dsy '
+            f'{1e3 * jit["dsy"].std():.2f} nm (full axes)')
     polys = par.hole_polys(theta0)
     dropped = sorted(set(range(N_CELLS)) - set(par.keep) - {0, 1, 2, 3})
     log(f'DEVICE: {len(par.keep)} holes kept (cells {par.keep[0]}-{par.keep[-1]}), dropped {dropped}; '
@@ -621,23 +636,47 @@ def main(argv=None):
         lb_active = torch.cat([kept_cells & masks[k].cpu() if k in masks else torch.ones(theta[k].numel(), dtype=torch.bool)
                                for k in LB_KEYS]) & (lb_scale > 0)
         lb_scale = torch.where(lb_active, lb_scale, torch.ones_like(lb_scale))
+        if args.lowdim:                 # the six global parameters of lowdim.py, in units of their SCALE steps
+            from .lowdim import NAMES as LD_NAMES, SCALE as LD_SCALE
+            lb_scale = torch.tensor(LD_SCALE, dtype=torch.float64)
+            lb_active = torch.ones(len(LD_NAMES), dtype=torch.bool)
         lb = MonotoneLBFGS(lb_active, m=args.lbfgs_m, delta0=args.lbfgs_delta0, delta_max=args.lbfgs_delta_max,
                            delta_min=args.lbfgs_delta_min)
 
         def lb_flat(src):
             return torch.cat([src[k].detach().reshape(-1).to('cpu', torch.float64) for k in LB_KEYS])
 
+        def lb_x(src):
+            """The search coordinates of theta ``src`` (lowdim: of the current point, which src is)."""
+            return ld.phi / lb_scale if args.lowdim else lb_flat(src) / lb_scale
+
+        def lb_g(grads):
+            """The gradient in the search coordinates (lowdim: J^T dL/dtheta)."""
+            return ld.grad(grads) * lb_scale if args.lowdim else lb_flat(grads) * lb_scale
+
         def lb_set_(z):
             """theta <- the point z of the search (scaled coordinates)."""
+            if args.lowdim:
+                ld.set_(theta, z * lb_scale)
+                return
             v, i = z * lb_scale, 0
             with torch.no_grad():
                 for k in LB_KEYS:
                     n = theta[k].numel()
                     theta[k].copy_(v[i:i + n].view_as(theta[k]).to(theta[k].device, theta[k].dtype))
                     i += n
+        if args.lowdim:
+            log(f'[lowdim] {len(LD_NAMES)} global parameters ' + ', '.join(f'{n} (step {v:g})' for n, v in
+                                                                         zip(LD_NAMES, LD_SCALE)))
         log(f'[lbfgs] {int(lb_active.sum())} active components, {args.lbfgs_m} curvature pairs, trust radius '
             f'{args.lbfgs_delta0:g} Adam steps (max {args.lbfgs_delta_max:g}; converged below {args.lbfgs_delta_min:g})')
     optim = lb if lbfgs else opt
+    if args.lowdim and not lbfgs:
+        raise SystemExit('--lowdim needs --optimizer lbfgs')
+    ld = None                          # lowdim: the map of the six global parameters (made after P0 or on resume)
+
+    def save_ckpt_(path, theta_, opt_, it_, best_, extra_):
+        save_ckpt(path, theta_, opt_, it_, best_, dict(extra_, **({'lowdim': ld.state()} if ld is not None else {})))
 
     def ring_down(nt, ncyc, tag, **kw):
         """Forward-only ring-down of the current theta; failures are reported, not raised."""
@@ -676,7 +715,10 @@ def main(argv=None):
         """Conformal rescale that puts the resonance back on D2; returns (predicted f_res, log note)."""
         gain = args.repin_gain if gain is None else gain
         s = float(np.clip(1.0 + gain * (f_res_meas / F_D2 - 1.0), 1 - args.repin_clamp, 1 + args.repin_clamp))
-        par.conformal_rescale_(theta, s)
+        if ld is not None:
+            ld.rescale_(theta, s)
+        else:
+            par.conformal_rescale_(theta, s)
         return f_res_meas / s, f's={s:.5f}'
 
     def score_of(a):
@@ -709,6 +751,10 @@ def main(argv=None):
             raise SystemExit(f'latest.pt was scored with the port mode {ck.get("port_mode_id")} and the kappa scale '
                              f'{ck.get("kappa_tot_scale")}, not {port_mode_id} and {args.kappa_scale}')
         copy_theta_(theta, ck['theta'])
+        if args.lowdim:
+            from .lowdim import LowDim
+            ld = LowDim.from_state(par, ck['lowdim']) if ck.get('lowdim') else LowDim(par, theta)
+            log(f'[lowdim] resumed at {ld.describe()}')
         try:
             optim.load_state_dict(ck['opt'])
         except Exception as exc:                                            # noqa: BLE001
@@ -817,11 +863,16 @@ def main(argv=None):
             raise SystemExit('--kappa_from dft: the P0 calibration failed and no --kappa_scale is given')
         elif prob.obj.score_dft:
             prob.kappa_tot_scale = prob.kappa_wg_scale = float(args.kappa_scale)
-        save_ckpt(os.path.join(OUT, 'checkpoints', 'latest.pt'), theta, optim, -1, best,
+        save_ckpt_(os.path.join(OUT, 'checkpoints', 'latest.pt'), theta, optim, -1, best,
                   {'f_res_sim': prob.f_target, 'kappa_wg_scale': prob.kappa_wg_scale,
                    'kappa_tot_scale': prob.kappa_tot_scale, 'atom_cx': prob._atom_cx, 'rd_Q': rd_state['Q'],
                    'first_feas_it': first_feas, 'kappa_from': args.kappa_from, 'port_mode': args.port_mode,
                    'port_mode_id': port_mode_id})
+
+    if args.lowdim and ld is None:
+        from .lowdim import LowDim
+        ld = LowDim(par, theta)
+        log('[lowdim] the start (after its re-pin) is phi = 0: ' + ld.describe())
 
     if prob.obj.score_dft:
         log(f'[dft] beta = forward guided power on the port mode ({port_mode_id}) / box flux, kappa = box flux / '
@@ -940,7 +991,7 @@ def main(argv=None):
                 raise
             import traceback
             loss = aux = None
-            lb_ev = lb_report(lb_flat(theta) / lb_scale, float('nan'), None, ok=False)
+            lb_ev = lb_report(lb_x(theta), float('nan'), None, ok=False)
             log(f'[{it:3d}|{phase:6s}] the forward pass failed ({exc}; raised at '
                 f'{traceback.extract_tb(exc.__traceback__)[-1].filename.split("/")[-1]}:'
                 f'{traceback.extract_tb(exc.__traceback__)[-1].lineno})  {lb_ev["event"].upper()} '
@@ -950,7 +1001,7 @@ def main(argv=None):
                 lb.declined = (float(prob._atom_cx), lb.n_accepted)
                 recenter(lb.anchor_from)
             lb_set_(lb.trial())
-            save_ckpt(os.path.join(OUT, 'checkpoints', 'latest.pt'), theta, optim, it, best,
+            save_ckpt_(os.path.join(OUT, 'checkpoints', 'latest.pt'), theta, optim, it, best,
                       {'f_res_sim': prob.f_target, 'kappa_wg_scale': prob.kappa_wg_scale,
                        'kappa_tot_scale': prob.kappa_tot_scale, 'atom_cx': prob._atom_cx, 'rd_Q': rd_state['Q'],
                        'first_feas_it': first_feas, 'lb_repin': dict(lb_repin), 'rescored_from': rescored_from,
@@ -974,6 +1025,7 @@ def main(argv=None):
         dump_v5(f'it{it:03d}', aux)
         finite = bool(torch.isfinite(loss))
         theta_pre = {k: v.detach().clone() for k, v in theta.items()}
+        phi_pre = None if ld is None else ld.phi.clone()
         cx_eval = float(prob._atom_cx)
         if not lbfgs:                  # (lbfgs: the fallback scales of accepted points only)
             if aux.get('kappa_wg_scale_eff'): prob.kappa_wg_scale = float(aux['kappa_wg_scale_eff'])
@@ -981,7 +1033,7 @@ def main(argv=None):
 
         stepped, lb_ev = False, None
         if lbfgs and not (finite and onwindow):            # a trial without a usable loss: backtrack
-            lb_ev = lb_report(lb_flat(theta_pre) / lb_scale, float('nan'), None, ok=False)
+            lb_ev = lb_report(lb_x(theta_pre), float('nan'), None, ok=False)
         if finite and onwindow and not args.score_only:
             loss.backward()
             prob.tweezer_backward(theta)
@@ -1004,8 +1056,8 @@ def main(argv=None):
                 if grads_ok:
                     par.apply_grad_masks_(theta, masks)
                 # a trial whose ring-down failed is scored with the fallback scales: another function, rejected
-                lb_ev = lb_report(lb_flat(theta_pre) / lb_scale, float(loss),
-                                  lb_flat({k: theta[k].grad for k in LB_KEYS}) * lb_scale if grads_ok else None,
+                lb_ev = lb_report(lb_x(theta_pre), float(loss),
+                                  lb_g({k: theta[k].grad for k in LB_KEYS}) if grads_ok else None,
                                   branch=bool(aux.get('feasible')), site=cx_eval,
                                   ok=grads_ok and kt_truth_radps is not None and not aux.get('beta_over_1'))
                 stepped = lb_ev['accepted']
@@ -1052,6 +1104,8 @@ def main(argv=None):
             + ('' if lbfgs else f'lr={la:.0e}/{ls:.0e}/{lw:.0e}  ') + f'{_mem()}'
             + (f"  [R@{FOM}{X_target:g}={aux.get('R_at_Vt', 0)/1e3:.2f}k/s]" if vis_mode else ''))
 
+        if phi_pre is not None:
+            log(f'    [lowdim] {ld.describe(phi_pre)}')
         if aux.get('beta_over_1'):
             log(f'    ! beta = {aux["beta_raw"]:.5f} above the port-flux bound {aux["beta_port_flux"]:.5f} (or that '
                 f'above 1): an invalid evaluation (not stepped from, not eligible for best)')
@@ -1093,12 +1147,13 @@ def main(argv=None):
                  'beta_truth': beta_truth, 'Q_truth': Q_truth, 'kappa_truth_2pi_GHz': pole.get('kappa_tot_2pi_GHz'),
                  'aux': {k: v for k, v in aux.items() if isinstance(v, SCALAR)}}
         if finite or lbfgs:
-            save_ckpt(os.path.join(OUT, 'checkpoints', 'latest.pt'), theta, optim, it, best, extra)
+            save_ckpt_(os.path.join(OUT, 'checkpoints', 'latest.pt'), theta, optim, it, best, extra)
         if finite:
             torch.save({'theta': {k: v.detach().cpu() for k, v in theta_pre.items()}, 'iter': it,
                         'aux': extra['aux'], 'atom_cx': cx_eval, 'atom_cx_eval': cx_eval,
                         'beta_truth': beta_truth, 'kappa_truth_2pi_GHz': pole.get('kappa_tot_2pi_GHz'),
-                        **({'lbfgs_event': lb_ev['event']} if lbfgs else {})},
+                        **({'lbfgs_event': lb_ev['event']} if lbfgs else {}),
+                        **({'lowdim_phi': phi_pre.tolist()} if phi_pre is not None else {})},
                        os.path.join(OUT, 'checkpoints', f'it{it:03d}.pt'))
         # Iterations whose window reaches the 30-ns cap (V(inf) >= V_target) are eligible: the rate is continuous
         # across that boundary. lbfgs: accepted iterates only (a rejected trial has the higher loss)
@@ -1109,7 +1164,7 @@ def main(argv=None):
                     'T_w_ns': aux.get('T_w_ns'), 'kept': aux.get('kept'),
                     'V_ceiling': aux.get('V_ceiling'), 'V_inf': aux.get('V_inf'),
                     'saturated': bool(aux.get('saturated')), 'iter': it}
-            save_ckpt(os.path.join(OUT, 'checkpoints', 'best.pt'), theta_pre, optim, it, best, extra)
+            save_ckpt_(os.path.join(OUT, 'checkpoints', 'best.pt'), theta_pre, optim, it, best, extra)
             log(f'    *** new best {best_str(best)} (T_w*={aux["T_w_ns"]:.3f}ns, kept={aux["kept"]:.3f}) '
                 f'@ iter {it} ***')
         if eligible:

@@ -1,6 +1,6 @@
 """The hand-tuned cuts against the designs they are the baselines of (Supplement 1, Section S4) -> pairs.json
 
-Family: the uncut cavity with its first n = k - 4 front periods removed (cells 4..k-1), n = 1 to 8, each simulated
+Family: the uncut cavity with its first n = k - 4 front periods removed (cells 4..k-1), n = 1 to 11, each simulated
 once (runs v7_hand_k<k>, data/runs/). For each cut: the figures of merit, the value at
 each of the six targets (R at V_th = 0.99, 0.97, 0.95; Vbar at R0 = 1e4, 5e4, 1e5; nan where it cannot reach the
 target) and the designs whose runs start from it (registry.py).
@@ -25,7 +25,7 @@ sys.path.insert(0, str(HERE.parent / 'rule'))
 import registry  # noqa: E402
 from rule import V_at_rate, at_threshold, cloud, exact_curves, moments, o  # noqa: E402
 
-KS = range(5, 13)
+KS = range(5, 16)
 TARGETS = (('V', 0.99), ('V', 0.97), ('V', 0.95), ('R', 1e4), ('R', 5e4), ('R', 1e5))
 
 
