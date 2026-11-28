@@ -2,11 +2,11 @@
 baselines -> out/tables.tex (also printed).
 
 Main text: Table 1 (each design beside its baseline). Supplement: Table S1 (the reduced model, with the baselines), S2
-(Barrett-Kok), S3 (1-degree tilt); also the C* ladder behind Table S1's C* column and the rows of the whole cut family,
-which are not tables of the paper (Table S4 is printed by seedstart.py). Reads hs.json, rule/rule.json,
-rule/fixed_rate_scale.json, rule/fig5.json, rule/cstar_ladder.json, bk_check.json, hand/pairs.json and
-polarization/pol.json (run their scripts first; fab_hs.json for the etch-bias numbers, sensitivity/sens.json and
-sensitivity/dis.json for Table S5).
+(Barrett-Kok), S4 (1-degree tilt); also the C* ladder behind Table S1's C* column and the rows of the whole cut family,
+which are not tables of the paper (Table S3 is printed by sensitivity/bk_motion.py --table, Table S5 by
+seedstart.py). Reads hs.json, rule/rule.json, rule/fixed_rate_scale.json, rule/fig5.json, rule/cstar_ladder.json,
+bk_check.json, hand/pairs.json and polarization/pol.json (run their scripts first; fab_hs.json for the etch-bias
+numbers, sensitivity/sens.json and sensitivity/dis.json for Table S6).
 
     python paper_tables.py
 """
@@ -150,8 +150,8 @@ for n_, m in sorted(PAIRS['family'].items(), key=lambda kv: int(kv[0])):
 g0 = [m['g_GHz'] for m in PAIRS['family'].values()]
 emit(f"% g0/2pi of the family: {min(g0):.3f}-{max(g0):.3f} GHz")
 
-# ── Table S3 ─────────────────────────────────────────────────────────────────────────────────────────────────────────
-emit('\n% ---- Table S3 (1-degree tilt) rows ----')
+# ── Table S4 ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+emit('\n% ---- Table S4 (1-degree tilt) rows ----')
 for n in NAMES:
     r = POL['misalign_1deg'][n]
     emit(f"{n} & {r['ell'] * 1e4:.2f} & {r['ell_range'][0] * 1e4:.2f}--{r['ell_range'][1] * 1e4:.2f} & "
@@ -209,7 +209,7 @@ if FAB:
                 v = [c[b]['V_at'][TKEY[n]]['V'] for b in ('-2', '0', '2')]
                 emit(f"% etch {n}: V " + '/'.join(f'{x:.5f}' for x in v) + f"  max change {max(abs(x - v[1]) for x in v):.4f}"
                      f"  resonance shift " + '/'.join(f"{LC / c[b]['f_res_THz'] - LC / c['0']['f_res_THz']:+.2f}" for b in ('-2', '2')) + ' nm')
-# ── Table S5 (sensitivity) ───────────────────────────────────────────────────────────────────────────────────────────
+# ── Table S6 (sensitivity) ───────────────────────────────────────────────────────────────────────────────────────────
 SENS = J('sensitivity/sens.json') if (HERE / 'sensitivity' / 'sens.json').exists() else {}
 DIS = J('sensitivity/dis.json') if (HERE / 'sensitivity' / 'dis.json').exists() else {}
 if SENS:
@@ -233,7 +233,7 @@ if SENS:
             cells.append('')                     # not simulated with disorder
         return f"{hn(n) if dev != n else n} & " + ' & '.join(cells) + r' \\'
 
-    emit('\n% ---- Table S5 (sensitivity) rows (hand row above each design) ----')
+    emit('\n% ---- Table S6 (sensitivity) rows (hand row above each design) ----')
     for n in NAMES:
         for dev in (partner(n), n):
             emit(s5_row(dev, n))

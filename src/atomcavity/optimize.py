@@ -265,6 +265,9 @@ def build_parser():
                    help='with --dump_v5 and --objective v6: also save the cavity mode (single-photon |E|, C, the '
                         'permittivity) and the tweezer potential on the planes through the trap (fields_*.npz, '
                         'atomcavity.fieldmap.planes)')
+    g.add_argument('--dump_gsig', action='store_true',
+                   help='with --dump_v5 and --objective v6: also save the complex sigma+ coupling g_sig and the field '
+                        'components E_box on the atom box (phase of the coupling across the cloud)')
     g.add_argument('--fields_half_x', type=float, default=2.0,
                    help='with --dump_fields: half length (um) of the planes along the beam, centred on the atom')
     g.add_argument('--max_wall_s', type=float, default=0.0, help='pause after this many seconds (resume later)')
@@ -573,6 +576,9 @@ def main(argv=None):
     if args.dump_fields and not (args.dump_v5 and args.objective == 'v6'):
         raise SystemExit('--dump_fields needs --dump_v5 and --objective v6')
     prob.stash_fields = bool(args.dump_fields)
+    if args.dump_gsig and not (args.dump_v5 and args.objective == 'v6'):
+        raise SystemExit('--dump_gsig needs --dump_v5 and --objective v6')
+    prob.obj.stash_gsig = bool(args.dump_gsig)
     if args.edge_bias_nm:
         prob.edge_bias_um = float(args.edge_bias_nm) * 1e-3
         log(f'[fab] edge bias {args.edge_bias_nm:+.2f} nm on every rasterisation')

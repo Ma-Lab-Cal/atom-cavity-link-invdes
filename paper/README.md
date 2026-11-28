@@ -23,16 +23,17 @@ Set `PYTHON` to choose the interpreter. The figures go to `out/` as PDF and PNG 
 | `rule/cstar_ladder.py` | `rule/cstar_ladder.json`: what each approximation of Eq. (S9) does to the optimal cooperativity | Table S1 (C\* column) |
 | `hand/pairs.py` | `hand/pairs.json`: the family of cuts n = 1 … 11 and the designs against their baselines | Section S4, the hand-tuned baseline |
 | `bk_check.py` | `bk_check.json`: effective visibility against the Barrett–Kok fidelity | Section S6, Table S2 |
-| `polarization/pol.py` | `polarization/pol.json`: population error from a tilted excitation pulse | Section S7, Table S3 |
-| `sensitivity/sens.py` | `sensitivity/sens.json`: every device under other temperatures, trap offsets, intrinsic losses and Sobol samplings, and the spread of C per axis | Section S9, Table S5 |
-| `sensitivity/disorder.py` | `sensitivity/dis.json`: the disorder runs `v7_dis_*` scored at all six targets | Section S9, Table S5 |
+| `sensitivity/bk_motion.py` | `sensitivity/bk_motion.json`: the Barrett–Kok fidelity with the atoms moving between the rounds, from the complex couplings of the evaluations `v7_phase_*` (`--dump_gsig`); `--table` prints the rows of Table S3 | Section S6, Table S3 |
+| `polarization/pol.py` | `polarization/pol.json`: population error from a tilted excitation pulse | Section S7, Table S4 |
+| `sensitivity/sens.py` | `sensitivity/sens.json`: every device under other temperatures, trap offsets, intrinsic losses and Sobol samplings, and the spread of C per axis | Section S9, Table S6 |
+| `sensitivity/disorder.py` | `sensitivity/dis.json`: the disorder runs `v7_dis_*` scored at all six targets | Section S9, Table S6 |
 | `sensitivity/lowdim.py` | `sensitivity/lowdim.json`: the run `v7_lowdim99_k12` (six global parameters about the start of A, `--lowdim`) against A | Section S4 |
 | `fig1.py` | `out/fig1_node` | Fig. 1 |
 | `designs.py` | `out/fig2_designs`, `out/fig3_fixed_rate_designs` | Figs. 2, 3 |
 | `tradeoff.py` | `out/figS2_fab` | Fig. S2 |
 | `rule/fig5.py` | `out/figS1_rule` | Fig. S1 |
-| `seedstart.py` | `out/figS3_seedstart`, `out/figS4_seedstart_hand`; prints the rows of Table S4 | Section S8, Figs. S3, S4, Table S4 |
-| `paper_tables.py` | `out/tables.tex`: the rows of Table 1 and Tables S1–S3 and S5 and the numbers quoted in the text, from all the JSON files above | Tables 1, S1–S3, S5 |
+| `seedstart.py` | `out/figS3_seedstart`, `out/figS4_seedstart_hand`; prints the rows of Table S5 | Section S8, Figs. S3, S4, Table S5 |
+| `paper_tables.py` | `out/tables.tex`: the rows of Table 1 and Tables S1, S2, S4 and S6 and the numbers quoted in the text, from all the JSON files above | Tables 1, S1, S2, S4, S6 |
 
 `registry.py` names the devices (runs, kept cells, targets, colours, hand-tuned baselines) and the files they come
 from, and sets the waveguide-to-fiber efficiency of the figures of merit, η<sub>fib</sub> = 0.97. The runs used 0.99: at

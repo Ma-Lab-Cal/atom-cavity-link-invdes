@@ -117,6 +117,7 @@ class CavityQED:
         self.proxies_only = False         # skip the rate objective (unit-scale calibration call: kappa is in raw units)
         self.true_coords = False          # true Yee positions of the field samples (set with v6)
         self.diag_port = False            # keep per-bin port amplitudes (port_diag) in _diag
+        self.stash_gsig = False           # with stash_v5: also keep the complex sigma+ coupling on the box
         self.score_dft = False            # beta and kappa from the resonance-bin proxies (see the module notes)
         self.port_mode = None             # score_dft: forward feeder mode on the port plane (set_port_mode)
         self.wall_quad = False            # flux operators' mirror-wall quadrature (face_weights; set with score_dft)
@@ -360,6 +361,15 @@ class CavityQED:
                     'C': C.detach().double().cpu(), 'coords': [c.detach().cpu() for c in coords],
                     'beta': float(beta), 'kappa': float(kappa_tot), 'objective': 'v6',
                     'pos': pos.detach().double().cpu(), 'w': wc.detach().double().cpu()}
+                if self.stash_gsig:
+                    # the complex sigma+ coupling (rad/s) on the box at the dominant bin, |g_sig|^2 = g2 for a one-hot
+                    # w, and the three field components there in the same units (phase-sensitive post-processing)
+                    kb = int(torch.argmax(w).item())
+                    amp = torch.sqrt(self.pref * wom[kb, 0, 0, 0])
+                    self._v5_inputs['g_sig'] = (amp * (Exb[kb] - 1j * Eyb[kb]) / np.sqrt(2.0)).detach().cpu().to(
+                        torch.complex128)
+                    self._v5_inputs['E_box'] = (amp * E[kb, :, xb0:xb1, yb0:yb1, zb0:zb1]).detach().cpu().to(
+                        torch.complex128)
         else:
             # Pair rate at the target visibility, over the thermal cloud (coordinates relative to the trap centre)
             cx, cz = self.v5_center

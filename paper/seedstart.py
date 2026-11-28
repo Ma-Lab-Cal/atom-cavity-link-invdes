@@ -1,7 +1,7 @@
 """Fig. S3 (Supplement 1, Section S8): the six optimizations started from the uncut 66-period cavity (designs A'-F',
 hs.json['uncut'] from hs.py) against the designs of the main text (hs.json['designs']). (a) A'-C' per iteration, (b) their visibility-rate fronts, (c) D'-F' per
 iteration, (d) their fronts; the main-text designs dotted. Fig. S4: the fronts of A'-F' (solid)
-against the hand-tuned cuts of the main text (dashed), as in Figs. 2c and 3c. Prints the rows of Table S4.
+against the hand-tuned cuts of the main text (dashed), as in Figs. 2c and 3c. Prints the rows of Table S5.
 
     python seedstart.py
 """
@@ -134,7 +134,7 @@ axb.set(xlim=(0, 104), ylim=(0.86, 0.997))
 label(axa, 'a', x=-0.17, y=1.0); label(axb, 'b', x=-0.17, y=1.0)
 save(fig, 'figS4_seedstart_hand')
 
-# Table S4: the uncut cavity, A'-F' (value at the target from the uncut start, from the hand-tuned start, of the cut)
+# Table S5: the uncut cavity, A'-F' (value at the target from the uncut start, from the hand-tuned start, of the cut)
 seed = U['seed']['fom']
 print(f"uncut: Q {seed['Q']:.0f} beta {seed['beta']:.3f} <C> {seed['C_mean']:.2f} q {100 * seed['q']:.2f}% "
       f"Vmax {seed['V_max']:.4f}")

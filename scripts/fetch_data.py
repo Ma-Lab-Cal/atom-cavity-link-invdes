@@ -7,8 +7,11 @@
     trace_inputs.tar                            (853 MB)  -> data/runs/<run>/v5_it*.pt
         the objective inputs of every accepted iterate of the fixed-rate runs (D-F, D'-F'): what paper/traces.py
         re-scores
+    phase_inputs.tar                            (147 MB)  -> data/runs/v7_phase_*/v5_it000.pt
+        the objective inputs of A-F and their baselines with the complex sigma+ coupling (--dump_gsig): what
+        paper/sensitivity/bk_motion.py moves the atoms in
 
-    python scripts/fetch_data.py [--only table | dumps | traces]
+    python scripts/fetch_data.py [--only table | dumps | traces | phase]
 
 Each file is checked against its SHA-256. Without network access to the release, `gh release download data-v1 --repo
 Ma-Lab-Cal/atom-cavity-link-invdes` (GitHub CLI) gets the same files.
@@ -30,6 +33,7 @@ ASSETS = {
               'a6fe2f19fde92621ccf53cbbe8f23f0c277450758b46d7bdefcd578008bdc359'),
     'dumps': ('objective_inputs.tar', '0fd4fe8c6b3ce615c840a3ca489f2cdc45f6b3502d6300ccd5cd775de7faf5a4'),
     'traces': ('trace_inputs.tar', '50fcd07808e550aa2476d380f0c6256ddebaa956aa38dbe7add5ce71a7d1596f'),
+    'phase': ('phase_inputs.tar', 'e3900313a96a25e6021450b7d0f71da4855664997e647f6923aeed663d65d7ff'),
 }
 
 

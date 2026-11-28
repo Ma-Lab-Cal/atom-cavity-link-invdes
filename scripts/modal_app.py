@@ -21,6 +21,8 @@ Jobs (each takes one B200; ATOMCAVITY_GPU=H200,B200 gives a fallback list):
                                         (--lowdim: scale, hole size, ellipticity, taper depth, beam width, first hole)
     v7_dis_<d>_s<seed>                  design d (A-F) or hand-tuned cut d (k<k>) with 1-nm rms random disorder of every
                                         hole centre and semi-axis (seed 1..), evaluated once at its own resonance
+    v7_phase_<d>, v7_phase_k<k>         A-F and their hand-tuned baselines evaluated once with the complex sigma+
+                                        coupling on the atom box (--dump_gsig)
 
 Each optimization is the last launch logged in data/runs/<job>/commands.txt; some runs were resumed with flags that
 changed on the way (see data/README.md), so a rerun from scratch follows the same method but not necessarily the same
@@ -162,6 +164,17 @@ JOBS = {
                               f'{k}-69', '--port_mode', PM[''], '--disorder_nm', '1', '--disorder_seed', str(sd)]
        + TGT[t] + EVAL + NO_REPIN + SEED_DOMAIN + M32 + V7 + BAND
        for k, t in ((12, 'V99'), (9, 'V97'), (8, 'V95'), (6, 'R100k'), (13, 'R10k')) for sd in range(1, 9)},
+    # the complex sigma+ coupling on the atom box (--dump_gsig) of A-F and their hand-tuned baselines, for the
+    # two-round Barrett-Kok fidelity of moving atoms (paper/sensitivity/bk_motion.py); otherwise as v7_paper_hs<d> and
+    # v7_hand_k<k>
+    **{f'v7_phase_{d}': ['--campaign', f'V7_PHASE_{d}', '--init', f'{DES}/{d}.json', '--keep_cells', f'{k}-69',
+                         '--atom_cx', cx, '--dump_gsig', '--port_mode', PM['']] + TGT[t] + EVAL + NO_REPIN
+       + SEED_DOMAIN + M32 + V7 + BAND
+       for d, (run, k, t, cx, n) in HS.items()},
+    **{f'v7_phase_k{k}': ['--campaign', f'V7_PHASE_K{k}', '--init', f'{DES}/uncut.json', '--keep_cells',
+                          f'{k}-69', '--V_target', '0.99', '--dump_gsig', '--port_mode', PM['']] + EVAL + SEED_DOMAIN
+       + M32 + V7 + ['--antinode_x', '-0.288']
+       for k in (12, 9, 8, 13, 6)},
 }
 
 LOCK_STALE_S = 1800                    # a run whose heartbeat is older than this is dead

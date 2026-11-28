@@ -32,10 +32,10 @@ Everything in `paper/`, the tests and the design files run on a CPU.
 ```bash
 git clone https://github.com/Ma-Lab-Cal/atom-cavity-link-invdes && cd atom-cavity-link-invdes
 pip install -e ".[test,gds]"           # numpy, scipy, matplotlib, torch, jax (+ pytest, gdstk)
-python scripts/fetch_data.py           # the release files (1.7 GB)
+python scripts/fetch_data.py           # the release files (1.9 GB)
 ```
 
-`fetch_data.py` downloads three files from the release
+`fetch_data.py` downloads four files from the release
 [`data-v1`](https://github.com/Ma-Lab-Cal/atom-cavity-link-invdes/releases/tag/data-v1), checks their SHA-256 and puts
 them in place:
 
@@ -45,8 +45,11 @@ them in place:
   the paper, which `paper/` re-scores without a field solve.
 - `trace_inputs.tar` unpacks to `data/runs/*/v5_it*.pt` as well: the objective inputs of every accepted iterate of the
   fixed-rate runs, which `paper/traces.py` re-scores for Figs. 3b and S3c.
+- `phase_inputs.tar` unpacks to `data/runs/v7_phase_*/v5_it000.pt`: the objective inputs of A–F and their baselines
+  with the complex coupling of the cavity mode, from which `paper/sensitivity/bk_motion.py` computes the Barrett–Kok
+  fidelity with the atoms moving between the rounds (Table S3).
 
-`--only table`, `--only dumps` or `--only traces` fetches just one of them.
+`--only table`, `--only dumps`, `--only traces` or `--only phase` fetches just one of them.
 
 ### Solver
 
