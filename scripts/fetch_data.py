@@ -32,7 +32,7 @@ ASSETS = {
     'table': ('coinc_pairs_tp120_gate3sigma_field_cav.npz',
               'a6fe2f19fde92621ccf53cbbe8f23f0c277450758b46d7bdefcd578008bdc359'),
     'dumps': ('objective_inputs.tar', '0fd4fe8c6b3ce615c840a3ca489f2cdc45f6b3502d6300ccd5cd775de7faf5a4'),
-    'traces': ('trace_inputs.tar', '50fcd07808e550aa2476d380f0c6256ddebaa956aa38dbe7add5ce71a7d1596f'),
+    'traces': ('trace_inputs.tar', '86903067e4b3db648a7adf36d95204662d880401475ec0c86b57d8a9aebdf430'),
     'phase': ('phase_inputs.tar', 'e3900313a96a25e6021450b7d0f71da4855664997e647f6923aeed663d65d7ff'),
 }
 
